@@ -1,0 +1,255 @@
+From: vayu local build <root@vayu>
+Date: Sun, 25 Oct 2026 14:00:00 +0530
+Subject: [PATCH] power: supply: qcom_smbx: pm8150b (SMB5) units, AICL status,
+ USBIN current, suspend-on-collapse; vayu: keep 4.02 V float voltage
+
+The driver used the PMI8998 (SMB2) conversions on pm8150b (SMB5), whose FCC,
+USB ICL and ICL status use 50 mA steps and the float voltage 3.6 V + 10 mV
+steps (downstream qpnp-smb5.c smb5_pm8150b_params). Measured on vayu: FCC
+code 0x4e = 3.9 A (meant 1.95 A), DCP ICL code 0x50 = 4.0 A (meant 2.0 A),
+SDP ICL code 0x14 = 1.0 A (meant 0.5 A), FV code 0x2a = 4.02 V.
+
+- current steps per generation; SMB5 current_max from AICL_ICL_STATUS (0x108)
+- SMB5 USBIN_I: the ADC gives 0.2 V/A, scale x5 (checked against the power
+  balance at 0.5/1/2/3 A); the scaling tested ret == 0, but
+  iio_read_channel_processed() returns 1, so it never ran (also the old SMB5
+  voltage *16, which the DT 1/16 pre-scaling makes wrong: removed)
+- float voltage from constant-charge-voltage-max-microvolt (else the design
+  voltage), range-checked; out of range leaves the register unchanged
+- qcom,disable-suspend-on-collapse (as downstream vayu): with a weak cable the
+  input collapsed, was suspended and re-plugged every 5-10 s
+- SMB5 AICL rerun 12 s as downstream
+- bat OV status tested the register address instead of its value
+- vayu DT: constant-charge-voltage-max-microvolt = 4.02 V (the ceiling it had),
+  qcom,disable-suspend-on-collapse
+Not changed: USBIN_LOAD_CFG is written at CHGR+0x65 instead of USBIN+0x65
+(0x1365); fixing it would switch the ICL mode, kept as is.
+---
+diff -ruN a/arch/arm64/boot/dts/qcom/sm8150-xiaomi-vayu-common.dtsi b/arch/arm64/boot/dts/qcom/sm8150-xiaomi-vayu-common.dtsi
+--- a/arch/arm64/boot/dts/qcom/sm8150-xiaomi-vayu-common.dtsi	2026-10-25 13:33:08.300757774 +0530
++++ b/arch/arm64/boot/dts/qcom/sm8150-xiaomi-vayu-common.dtsi	2026-10-25 13:33:08.322298160 +0530
+@@ -75,6 +75,11 @@
+ 		 * that mainline does not yet have.
+ 		 */
+ 		voltage-max-design-microvolt = <3799168>;
++		/*
++		 * Charge voltage actually programmed: 4.02 V, the ceiling the
++		 * value above gave with the old SMB2 conversion on pm8150b.
++		 */
++		constant-charge-voltage-max-microvolt = <4020000>;
+ 	};
+ 
+ 	chosen {
+@@ -622,6 +627,8 @@
+ &pm8150b_charger {
+ 	status = "okay";
+ 	monitored-battery = <&battery>;
++	/* As downstream vayu: let AICL lower the current on input collapse */
++	qcom,disable-suspend-on-collapse;
+ };
+ 
+ &pm8150b_vbus {
+diff -ruN a/drivers/power/supply/qcom_smbx.c b/drivers/power/supply/qcom_smbx.c
+--- a/drivers/power/supply/qcom_smbx.c	2026-10-25 13:33:08.299041436 +0530
++++ b/drivers/power/supply/qcom_smbx.c	2026-10-25 13:50:21.972313134 +0530
+@@ -142,6 +142,8 @@
+ #define USBIN_CONT_AICL_THRESHOLD_CFG_MASK		GENMASK(5, 0)
+ 
+ #define ICL_STATUS(smb)					(SMB_REG_OFFSET(smb) + 0x07)
++/* SMB5: input current limit in effect after AICL (downstream AICL_ICL_STATUS) */
++#define SMB5_AICL_ICL_STATUS				0x108
+ #define INPUT_CURRENT_LIMIT_MASK			GENMASK(7, 0)
+ 
+ #define POWER_PATH_STATUS(smb)				(SMB_REG_OFFSET(smb) + 0x0B)
+@@ -187,6 +189,7 @@
+ #define AICL_RERUN_TIME_CFG				0x661
+ #define AICL_RERUN_TIME_MASK				GENMASK(1, 0)
+ #define AIC_RERUN_TIME_3_SECS				0x0
++#define SMB5_AICL_RERUN_TIME_12_SECS			0x1
+ 
+ /* FIXME: probably remove this so we get parallel charging? */
+ #define STAT_CFG					0x690
+@@ -199,6 +202,19 @@
+ 
+ /* pmi8998 registers represent current in increments of 1/40th of an amp */
+ #define CURRENT_SCALE_FACTOR				25000
++/*
++ * pm8150b (SMB5) uses 50 mA steps for FCC, USB ICL and the ICL status, and
++ * 3.6 V + 10 mV steps for the float voltage (downstream qpnp-smb5.c
++ * smb5_pm8150b_params).
++ */
++#define SMB5_CURRENT_STEP_UA				50000
++#define SMB5_FLOAT_VOLTAGE_MIN_UV			3600000
++#define SMB5_FLOAT_VOLTAGE_MAX_UV			4790000
++#define SMB5_FLOAT_VOLTAGE_STEP_UV			10000
++/* Refuse float voltages above this from DT (pm8150b battery maximum 4.4 V) */
++#define SMB_FLOAT_VOLTAGE_SANE_MAX_UV			4400000
++/* SMB5 USBIN_I ADC: 0.2 V/A in buck mode (downstream smb5-lib.c) */
++#define SMB5_USBIN_I_UA_PER_UV				5
+ /* clang-format on */
+ 
+ enum charger_status {
+@@ -352,7 +368,7 @@
+ 	if (rc)
+ 		return rc;
+ 
+-	return !!(reg & mask);
++	return !!(val & mask);
+ }
+ 
+ static int smb_get_prop_status(struct smb_chip *chip, int *val)
+@@ -408,13 +424,19 @@
+ 	}
+ }
+ 
++static unsigned int smb_current_step(struct smb_chip *chip)
++{
++	return chip->gen == SMB5 ? SMB5_CURRENT_STEP_UA : CURRENT_SCALE_FACTOR;
++}
++
+ static inline int smb_get_current_limit(struct smb_chip *chip,
+ 					 unsigned int *val)
+ {
+-	int rc = regmap_read(chip->regmap, chip->base + ICL_STATUS(chip), val);
++	unsigned int reg = chip->gen == SMB5 ? SMB5_AICL_ICL_STATUS : ICL_STATUS(chip);
++	int rc = regmap_read(chip->regmap, chip->base + reg, val);
+ 
+ 	if (rc >= 0)
+-		*val *= CURRENT_SCALE_FACTOR;
++		*val *= smb_current_step(chip);
+ 	return rc;
+ }
+ 
+@@ -427,7 +449,7 @@
+ 			"Can't set current limit higher than 4800000uA");
+ 		return -EINVAL;
+ 	}
+-	val_raw = val / CURRENT_SCALE_FACTOR;
++	val_raw = val / smb_current_step(chip);
+ 
+ 	return regmap_write(chip->regmap, chip->base + USBIN_CURRENT_LIMIT_CFG,
+ 			    val_raw);
+@@ -607,16 +629,22 @@
+ 	case POWER_SUPPLY_PROP_CURRENT_MAX:
+ 		return smb_get_current_limit(chip, &val->intval);
+ 	case POWER_SUPPLY_PROP_CURRENT_NOW:
+-		return smb_get_iio_chan(chip, chip->usb_in_i_chan,
++		/* iio_read_channel_processed() returns IIO_VAL_INT (1) on success */
++		ret = smb_get_iio_chan(chip, chip->usb_in_i_chan,
+ 					 &val->intval);
++		if (ret < 0)
++			return ret;
++		if (chip->gen == SMB5)
++			val->intval *= SMB5_USBIN_I_UA_PER_UV;
++		return 0;
+ 	case POWER_SUPPLY_PROP_VOLTAGE_NOW:
++		/*
++		 * The DT pre-scaling (1/16 on SMB5) is applied by the ADC; the
++		 * former extra "* 16" never ran (it tested ret == 0).
++		 */
+ 		ret = smb_get_iio_chan(chip, chip->usb_in_v_chan,
+ 					 &val->intval);
+-		if (!ret) {
+-			if (chip->gen == SMB5)
+-				val->intval *= 16;
+-		}
+-		return ret;
++		return ret < 0 ? ret : 0;
+ 	case POWER_SUPPLY_PROP_ONLINE:
+ 		return smb_get_prop_usb_online(chip, &val->intval);
+ 	case POWER_SUPPLY_PROP_STATUS:
+@@ -804,7 +832,7 @@
+ 	 */
+ 	{ .addr = FAST_CHARGE_CURRENT_CFG,
+ 	  .mask = FAST_CHARGE_CURRENT_SETTING_MASK,
+-	  .val = 1950000 / CURRENT_SCALE_FACTOR },
++	  .val = 1950000 / SMB5_CURRENT_STEP_UA },
+ };
+ 
+ /* Init sequence derived from vendor downstream driver */
+@@ -972,6 +1000,35 @@
+ 	return 0;
+ }
+ 
++/*
++ * Float voltage: constant-charge-voltage-max-microvolt if given, else
++ * voltage-max-design-microvolt. An out-of-range value leaves the register
++ * as it is (charging stays on) and is reported.
++ */
++static int smb_set_float_voltage(struct smb_chip *chip)
++{
++	int fv_uv = chip->batt_info->constant_charge_voltage_max_uv;
++	unsigned int sel;
++
++	if (fv_uv <= 0)
++		fv_uv = chip->batt_info->voltage_max_design_uv;
++
++	if (chip->gen == SMB5) {
++		if (fv_uv < SMB5_FLOAT_VOLTAGE_MIN_UV ||
++		    fv_uv > min(SMB5_FLOAT_VOLTAGE_MAX_UV, SMB_FLOAT_VOLTAGE_SANE_MAX_UV)) {
++			dev_err(chip->dev, "float voltage %d uV out of range, not changed\n", fv_uv);
++			return 0;
++		}
++		sel = (fv_uv - SMB5_FLOAT_VOLTAGE_MIN_UV) / SMB5_FLOAT_VOLTAGE_STEP_UV;
++	} else {
++		sel = (fv_uv - 3487500) / 7500 + 1;
++	}
++
++	dev_info(chip->dev, "float voltage %d uV (code 0x%02x)\n", fv_uv, sel);
++	return regmap_update_bits(chip->regmap, chip->base + FLOAT_VOLTAGE_CFG,
++				  FLOAT_VOLTAGE_SETTING_MASK, sel);
++}
++
+ static int smb_probe(struct platform_device *pdev)
+ {
+ 	struct power_supply_config supply_config = {};
+@@ -1018,6 +1075,19 @@
+ 	if (rc < 0)
+ 		return rc;
+ 
++	/*
++	 * Some boards (Xiaomi vayu downstream) keep USBIN on when the input
++	 * collapses and let AICL lower the current instead; suspending the
++	 * input makes a weak adapter or cable cycle plug-in/out.
++	 */
++	if (device_property_read_bool(chip->dev, "qcom,disable-suspend-on-collapse")) {
++		rc = regmap_update_bits(chip->regmap, chip->base + USBIN_AICL_OPTIONS_CFG,
++					SUSPEND_ON_COLLAPSE_USBIN_BIT, 0);
++		if (rc < 0)
++			return dev_err_probe(chip->dev, rc,
++					     "Couldn't disable suspend on collapse\n");
++	}
++
+ 	supply_config.drv_data = chip;
+ 	supply_config.fwnode = dev_fwnode(&pdev->dev);
+ 
+@@ -1050,9 +1120,7 @@
+ 		return dev_err_probe(chip->dev, rc,
+ 				     "Failed to init status change work\n");
+ 
+-	rc = (chip->batt_info->voltage_max_design_uv - 3487500) / 7500 + 1;
+-	rc = regmap_update_bits(chip->regmap, chip->base + FLOAT_VOLTAGE_CFG,
+-				FLOAT_VOLTAGE_SETTING_MASK, rc);
++	rc = smb_set_float_voltage(chip);
+ 	if (rc < 0)
+ 		return dev_err_probe(chip->dev, rc, "Couldn't set vbat max\n");
+ 
+@@ -1090,13 +1158,16 @@
+ 	 * reporting.
+ 	 */
+ 	rc = regmap_write(chip->regmap, chip->base + FAST_CHARGE_CURRENT_CFG,
+-			  1950000 / CURRENT_SCALE_FACTOR);
++			  1950000 / smb_current_step(chip));
+ 	if (rc < 0)
+ 		return dev_err_probe(chip->dev, rc,
+ 				     "Couldn't write fast charge current cfg");
+ 
++	/* SMB5: 12 s as downstream; SMB2 keeps 3 s */
+ 	rc = regmap_write_bits(chip->regmap, chip->base + AICL_RERUN_TIME_CFG,
+-			       AICL_RERUN_TIME_MASK, AIC_RERUN_TIME_3_SECS);
++			       AICL_RERUN_TIME_MASK,
++			       chip->gen == SMB5 ? SMB5_AICL_RERUN_TIME_12_SECS :
++						   AIC_RERUN_TIME_3_SECS);
+ 	if (rc < 0)
+ 		return dev_err_probe(chip->dev, rc,
+ 				     "Couldn't write fast AICL rerun time");

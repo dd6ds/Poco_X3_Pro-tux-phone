@@ -1,0 +1,78 @@
+#!/bin/bash
+# Called at the end of Tuxphone's prepare.sh: turn the SDM845 policy into one
+# for the POCO X3 Pro (own kernel, own firmware, no UEFI).
+#   prepare.sh MKOSI_CONF_DIR
+# Expects devices/sm8150/debs/linux-image-*.deb and devices/sm8150/firmware/.
+set -Eeuo pipefail
+trap 'echo "sm8150/prepare.sh: failed at line $LINENO" >&2' ERR
+here="$(cd "$(dirname "$0")" && pwd)"
+cd "$1"
+
+# --- kernel -----------------------------------------------------------------
+deb=$(ls "$here"/debs/linux-image-*.deb)
+test -f "$deb"
+kernel=$(dpkg-deb -f "$deb" Package)
+[[ $kernel == linux-image-*-vayu ]]
+mkdir -p mkosi.packages
+cp "$deb" mkosi.packages/
+profile=mkosi.profiles/device-sm8150
+sed -i "s/^        @KERNEL@$/        $kernel/" "$profile/mkosi.conf"
+grep -qx "        $kernel" "$profile/mkosi.conf"
+
+# --- packages ---------------------------------------------------------------
+# The firmware is known and ships in the image. No extraction from Android
+# partitions, no BengalOS firmware package (it does not cover SM8150).
+qcom=mkosi.profiles/device-qcom/mkosi.conf
+for pkg in droid-juicer bengalos-firmware-qcom make-dynpart-mappings; do
+    grep -qx "        $pkg" "$qcom"
+    sed -i "/^        $pkg\$/d" "$qcom"
+done
+
+# --- firmware + audio profile -----------------------------------------------
+fw=$here/firmware
+src=$fw/qcom/sm8150/xiaomi/vayu
+root=$profile/mkosi.extra/usr
+dst=$root/lib/firmware/qcom/sm8150/Xiaomi/vayu   # path used by the device tree
+install -d "$dst" "$root/lib/firmware/novatek" "$root/lib/firmware/ath10k/WCN3990/hw1.0"
+install -m644 "$src"/adsp* "$src"/cdsp* "$src"/modem* "$src"/a640_zap.mbn "$src"/wlanmdsp.mbn "$dst/"
+install -m644 "$fw"/novatek/j20s_novatek_ts* "$root/lib/firmware/novatek/"
+# linux-firmware's ath10k firmware crashes on this phone, use the vendor one.
+install -m644 "$fw"/ath10k/WCN3990/hw1.0/{board-2,firmware-5}.bin \
+    "$root/lib/firmware/ath10k/WCN3990/hw1.0/"
+install -Dm644 "$here/ucm/HiFi.conf" "$root/share/alsa/ucm2/Xiaomi/vayu/HiFi.conf"
+install -Dm644 "$here/ucm/vayu.conf" "$root/share/alsa/ucm2/conf.d/sm8150/Xiaomi POCO X3 Pro.conf"
+# rmtfs uses the modem partitions, not a directory.
+install -d "$root/lib/systemd/system/rmtfs-dir.service.d"
+printf '[Unit]\nConditionFirmware=!device-tree-compatible(qcom,sm8150)\n' \
+    >"$root/lib/systemd/system/rmtfs-dir.service.d/sm8150.conf"
+
+# --- initrd -----------------------------------------------------------------
+initrd=mkosi.initrd.conf
+cp -a "$here/initrd/." "$initrd/mkosi.extra/"
+chmod 755 "$initrd/mkosi.extra/usr/lib/tuxphone/attach-userdata"
+ifw=$initrd/mkosi.extra/usr/lib/firmware
+install -Dm644 "$src/a640_zap.mbn" "$ifw/qcom/sm8150/Xiaomi/vayu/a640_zap.mbn"
+install -d "$ifw/novatek"
+install -m644 "$fw"/novatek/j20s_novatek_ts* "$ifw/novatek/"
+install -m755 "$here/prune-firmware.chroot" "$initrd/mkosi.postinst.d/050-vayu-firmware.chroot"
+
+# --- package audit ----------------------------------------------------------
+tux=mkosi.profiles/tuxphone
+echo "$kernel|https://gitlab.postmarketos.org/soc/qualcomm-sm8150/linux|POCO X3 Pro device tree, panel and touch drivers|Debian kernel supports vayu" \
+    >>"$tux/mkosi.extra/usr/lib/tuxphone/package-exceptions"
+hook=$tux/mkosi.postinst.d/096-tuxupdate.chroot
+grep -q 'bengalos-kernel-sdm845 2>/dev/null' "$hook"
+sed -i "s/bengalos-kernel-sdm845 2>/$kernel 2>/" "$hook"
+
+# --- device trees for make-boot.py ------------------------------------------
+mkdir -p "$here/dtb"
+tmp=$(mktemp -d)
+dpkg-deb -x "$deb" "$tmp"
+for panel in huaxing tianma; do
+    found=$(find "$tmp" -name "sm8150-xiaomi-vayu-$panel.dtb")
+    test -f "$found"
+    cp "$found" "$here/dtb/$panel.dtb"
+    "$here/fix-dtb.sh" "$here/dtb/$panel.dtb"
+done
+rm -r "${tmp:?}"
+echo "sm8150: $kernel, firmware and initrd prepared"

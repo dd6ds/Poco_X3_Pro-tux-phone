@@ -1,0 +1,19 @@
+#!/bin/sh
+# The Tuxphone disk image (GPT with /usr, verity, root and home) lives inside
+# the Android userdata partition. Without UEFI, systemd cannot know which disk
+# it was booted from, so attach it explicitly.
+set -eu
+dev=$(readlink -f /dev/disk/by-partlabel/userdata)
+test -b "$dev"
+if [ -n "$(losetup --noheadings --output NAME --associated "$dev")" ]; then
+    exit 0
+fi
+loop=$(losetup --find)
+# When losetup closes the device, udev re-reads the partition table: all
+# partitions vanish for a moment and dm-verity fails to start. A shared lock
+# tells udev to leave the table alone. Hold it until the queue is empty.
+exec 9<"$loop"
+flock --shared 9
+losetup --partscan --sector-size 4096 --direct-io=on "$loop" "$dev" 9<&- ||
+    losetup --partscan --sector-size 4096 "$loop" "$dev" 9<&-
+udevadm settle --timeout=30

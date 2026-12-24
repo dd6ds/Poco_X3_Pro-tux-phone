@@ -1,0 +1,14 @@
+[Unit]
+Description=Attach Tuxphone system image in userdata
+DefaultDependencies=no
+Requires=dev-disk-by\x2dpartlabel-userdata.device
+After=dev-disk-by\x2dpartlabel-userdata.device
+Before=systemd-veritysetup@usr.service initrd-usr-fs.target
+Conflicts=shutdown.target
+Before=shutdown.target
+IgnoreOnIsolate=yes
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/lib/tuxphone/attach-userdata

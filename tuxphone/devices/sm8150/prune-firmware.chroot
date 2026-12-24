@@ -1,0 +1,10 @@
+#!/bin/sh
+# initrd: keep only the Adreno 640 firmware. Kernel and initrd have to fit
+# into the 128 MiB boot partition.
+set -eu
+cd /usr/lib/firmware
+find qcom \( -type f -o -type l \) \
+    ! -name 'a630_sqe.fw*' ! -name 'a640_gmu.bin*' ! -path 'qcom/sm8150/*' -delete
+find qcom -type d -empty -delete
+test -s qcom/sm8150/Xiaomi/vayu/a640_zap.mbn
+ls qcom/a630_sqe.fw* qcom/a640_gmu.bin*

@@ -1,0 +1,42 @@
+From: vayu local build <root@vayu>
+Date: Sun, 25 Oct 2026 16:00:00 +0530
+Subject: [PATCH] power: supply: qcom_smbx: SMB5 USBIN_LOAD_CFG address and value
+
+USBIN_LOAD_CFG is USBIN_BASE + 0x65 (downstream smb5-reg.h), but the driver
+used 0x65, i.e. it cleared bit 4 of the undocumented CHGR register 0x1065
+(firmware leaves it 0x07, so the write did nothing). The intended value was
+also wrong for this driver: it programs the HC ICL itself, and downstream
+smblib_set_icl_current() does that in SW_OVERRIDE_HC_MODE, which sets
+ICL_OVERRIDE_AFTER_APSD (clear = HW auto mode, APSD picks the ICL). On vayu
+the firmware leaves 0x1365 = 0xb5 (bit 4 set), so this keeps the behaviour
+measured with the 0.5 A and 2.0 A limits and no longer relies on it.
+---
+diff -ruN a/drivers/power/supply/qcom_smbx.c b/drivers/power/supply/qcom_smbx.c
+--- a/drivers/power/supply/qcom_smbx.c	2026-10-25 16:04:29.455399481 +0530
++++ b/drivers/power/supply/qcom_smbx.c	2026-10-25 16:04:29.476399587 +0530
+@@ -109,7 +109,7 @@
+ #define AUTO_SRC_DETECT_BIT				BIT(3)
+ #define HVDCP_EN_BIT					BIT(2)
+ 
+-#define USBIN_LOAD_CFG					0x65
++#define USBIN_LOAD_CFG					0x365
+ #define ICL_OVERRIDE_AFTER_APSD_BIT			BIT(4)
+ 
+ #define USBIN_ICL_OPTIONS				0x366
+@@ -805,9 +805,15 @@
+ 	{ .addr = CMD_ICL_OVERRIDE,
+ 	  .mask = ICL_OVERRIDE_BIT,
+ 	  .val = 0 },
++	/*
++	 * This driver programs the HC-mode ICL (USBIN_CURRENT_LIMIT_CFG) itself,
++	 * which downstream does in SW_OVERRIDE_HC_MODE: USBIN_MODE_CHG set,
++	 * CMD_ICL_OVERRIDE clear, ICL_OVERRIDE_AFTER_APSD set, so APSD does not
++	 * replace the ICL. (This entry was written to CHGR+0x65 with value 0.)
++	 */
+ 	{ .addr = USBIN_LOAD_CFG,
+ 	  .mask = ICL_OVERRIDE_AFTER_APSD_BIT,
+-	  .val = 0 },
++	  .val = ICL_OVERRIDE_AFTER_APSD_BIT },
+ 	/* Disable watchdog */
+ 	{ .addr = SNARL_BARK_BITE_WD_CFG, .mask = 0xff, .val = 0 },
+ 	{ .addr = WD_CFG,

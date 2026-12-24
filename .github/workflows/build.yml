@@ -1,0 +1,86 @@
+name: Build Tuxphone (POCO X3 Pro / vayu)
+
+on:
+  workflow_dispatch:
+    inputs:
+      release:
+        description: "Publish the images as a GitHub pre-release"
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  kernel:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 350
+    steps:
+      - uses: actions/checkout@v6
+      - name: Kernel cache
+        id: cache
+        uses: actions/cache@v4
+        with:
+          path: out/kernel
+          key: kernel-${{ hashFiles('kernel/**', 'versions.env', 'scripts/**') }}
+      - name: Build kernel
+        if: steps.cache.outputs.cache-hit != 'true'
+        env:
+          BUILD_NUMBER: ${{ github.run_number }}
+        run: ./build.sh kernel
+      - uses: actions/upload-artifact@v6
+        with:
+          name: kernel
+          path: out/kernel/*.deb
+          if-no-files-found: error
+          retention-days: 5
+          compression-level: 0
+
+  image:
+    needs: kernel
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/download-artifact@v6
+        with:
+          name: kernel
+          path: out/kernel
+      - name: Build image
+        run: ./build.sh image
+      - uses: actions/upload-artifact@v6
+        with:
+          name: tuxphone-vayu
+          path: out/images/
+          if-no-files-found: error
+          retention-days: 5
+          compression-level: 0
+
+  release:
+    if: inputs.release
+    needs: image
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v6
+        with:
+          name: tuxphone-vayu
+          path: images
+      - name: Publish pre-release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          cat > notes.md <<'NOTES'
+          Unofficial, experimental Tuxphone build for the Xiaomi POCO X3 Pro (vayu).
+          Not tested on hardware by the CI. Flashing erases all data on the phone.
+
+          Download all files into one folder, then: `bash flash.sh`
+          NOTES
+          gh release create "vayu-${{ github.run_number }}" --prerelease --target "$GITHUB_SHA" \
+            --title "Tuxphone vayu #${{ github.run_number }}" --notes-file notes.md images/*

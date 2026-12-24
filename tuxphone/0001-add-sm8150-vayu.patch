@@ -1,0 +1,78 @@
+diff --git a/build.sh b/build.sh
+index a286b62..c1d37de 100755
+--- a/build.sh
++++ b/build.sh
+@@ -7,7 +7,7 @@ if [[ -n ${TUXPHONE_RELEASE_KEYS:-} ]]; then
+   export TUXPHONE_KEYRING=$(realpath "${TUXPHONE_KEYRING:?}")
+ fi
+ soc=${1:?Specify a profile from devices.tsv}
+-case "$soc" in sdm670|sdm845|sc7280) ;; *) exit 2;; esac
++case "$soc" in sdm670|sdm845|sc7280|sm8150) ;; *) exit 2;; esac
+ test "$(uname -m)" = aarch64
+ ./prepare.sh "$soc"
+ ./tools/build-update-app.sh
+@@ -62,7 +62,14 @@ raw="Tuxphone_$version.raw"
+ # comparing the differently represented whole-disk files.
+ python3 ../../../../tools/verify-sparse.py "$raw" verified.raw
+ rm verified.raw
+-for suffix in img usr.raw usr-verity.raw usr-verity-sig.raw efi; do
++suffixes=(img usr.raw usr-verity.raw usr-verity-sig.raw efi)
++if [[ "$soc" = sm8150 ]]; then
++  # No UEFI: ABL starts kernel and initrd from the Android boot partition.
++  python3 ../../../../devices/sm8150/make-boot.py --uki "Tuxphone_$version.efi" --raw "$raw" \
++    --dtb-dir ../../../../devices/sm8150/dtb --out "$out"
++  suffixes=(img)
++fi
++for suffix in "${suffixes[@]}"; do
+   file=Tuxphone_$version.$suffix
+   test -s "$file" || { echo "Missing $file" >&2; ls -lh; exit 1; }
+   # Flash releases are split into parts, so use the faster XZ preset for
+@@ -82,7 +89,8 @@ done
+ cd "$out"
+ version_stem=Tuxphone_$version
+ time xz -T0 -t ./*.xz
+-sha256sum upstream.txt *.xz >SHA256SUMS
++shopt -s nullglob
++sha256sum upstream.txt boot-*.img *.xz >SHA256SUMS
+ if [[ -n ${TUXPHONE_RELEASE_KEYS:-} ]]; then
+   # The upload runs outside the root-owned container. Keep the original keyring private.
+   install -m 0644 "$TUXPHONE_KEYRING" public.gpg
+diff --git a/devices.tsv b/devices.tsv
+index 1d450b8..43b0535 100644
+--- a/devices.tsv
++++ b/devices.tsv
+@@ -2,3 +2,4 @@ sdm670	google,sargo	Google Pixel 3a
+ sdm845	oneplus,enchilada	OnePlus 6
+ sc7280	fairphone,fp5	Fairphone 5
+ sc7280	shift,otter	SHIFTphone 8
++sm8150	xiaomi,vayu	Xiaomi POCO X3 Pro
+diff --git a/prepare.sh b/prepare.sh
+index aba870a..7a134ce 100755
+--- a/prepare.sh
++++ b/prepare.sh
+@@ -9,7 +9,7 @@ project=$PWD
+ # but all Qualcomm phones explicitly prefer the BengalOS hardware stack.
+ target=${1:-qemu}
+ case "$target" in
+-  sdm845|qemu) control=true ;;
++  sdm845|qemu|sm8150) control=true ;;
+   sdm670|sc7280) control=false ;;
+   *) echo "Unknown preparation target: $target" >&2; exit 2 ;;
+ esac
+@@ -35,6 +35,9 @@ for attempt in 1 2 3 4 5; do
+ done
+ cd work/base
+ git checkout --detach "$pin"
++# SM8150 is not part of BengalOS.
++install -Dm644 "$project/devices/sm8150/sm8150.md" docs/devices/sm8150.md
++install -Dm644 "$project/devices/sm8150/mkosi.conf" mkosi.conf.d/mkosi.profiles/device-sm8150/mkosi.conf
+ while IFS=$'\t' read -r soc id name; do
+   test -f "mkosi.conf.d/mkosi.profiles/device-$soc/mkosi.conf"
+   grep -Fq "($id)" "docs/devices/$soc.md"
+@@ -452,3 +455,6 @@ JOURNAL
+ fi
+ mkdir -p "$lib/systemd/system-preset"
+ printf 'enable greetd.service\nenable systemd-homed.service\ndisable ssh.service\ndisable ssh.socket\n' > "$lib/systemd/system-preset/01-tuxphone.preset"
++if [[ "$target" == sm8150 ]]; then
++  bash "$project/devices/sm8150/prepare.sh" "$project/work/base/mkosi.conf.d"
++fi
