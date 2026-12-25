@@ -64,7 +64,7 @@ fi
 case "$PANEL" in huaxing|tianma) ;; *) die "--panel must be huaxing or tianma" ;; esac
 
 BOOT="$DIR/boot-vayu-$PANEL$DEBUG.img"
-[ -f "$BOOT" ] || die "$BOOT not found"
+[ -f "$BOOT" ] || die "$BOOT not found. Build or download the images first (see README) and give their folder as argument."
 [ -f "$DIR/SHA256SUMS" ] || die "$DIR/SHA256SUMS not found"
 log "Checking checksums"
 (cd "$DIR" && sha256sum --quiet --ignore-missing -c SHA256SUMS) || die "Checksums do not match"
@@ -72,13 +72,19 @@ log "Checking checksums"
 IMG=""
 if [ "$BOOT_ONLY" = 0 ]; then
     shopt -s nullglob
+    # Large images come from a release in parts (.img.xz.part00, .part01, ...)
     xzs=("$DIR"/Tuxphone_*.img.xz)
-    [ ${#xzs[@]} = 1 ] || die "Expected exactly one Tuxphone_*.img.xz in $DIR"
-    IMG="${xzs[0]%.xz}"
+    [ ${#xzs[@]} -gt 0 ] || xzs=("$DIR"/Tuxphone_*.img.xz.part[0-9][0-9])
+    [ ${#xzs[@]} -gt 0 ] || die "No Tuxphone_*.img.xz in $DIR"
+    IMG="${xzs[0]%.xz*}"
+    for f in "${xzs[@]}"; do
+        [ "${f%.xz*}" = "$IMG" ] || die "Images of several builds in $DIR"
+    done
+    [ ${#xzs[@]} = 1 ] || [ "${xzs[0]%.part00}" != "${xzs[0]}" ] || die "Images of several builds in $DIR"
     # Always unpack again: a leftover from an aborted run may be incomplete.
     log "Unpacking $(basename "${xzs[0]}")"
-    xz -dc "${xzs[0]}" > "$IMG.part"
-    mv "$IMG.part" "$IMG"
+    cat "${xzs[@]}" | xz -dc > "$IMG.tmp" || die "Image is incomplete or damaged, download it again"
+    mv "$IMG.tmp" "$IMG"
 fi
 
 log "Waiting for the phone in fastboot mode (Volume down + Power)"

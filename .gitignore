@@ -2,4 +2,4 @@ work/
 out/
 __pycache__/
 *.img
-*.img.part
+*.img.tmp

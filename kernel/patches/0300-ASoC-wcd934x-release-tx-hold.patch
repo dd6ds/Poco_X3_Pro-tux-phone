@@ -1,0 +1,48 @@
+ASoC: codecs: wcd934x: release the TX hold after the ADC is powered up
+
+wcd934x_codec_enable_adc() sets the TX hold bit of an analog input before
+the ADC is powered up, but nothing ever clears it. The vendor driver
+releases it from a delayed work once the input has settled. With the hold
+active the microphones on the POCO X3 Pro only record noise that does not
+change with the analog gain.
+
+Status: hypothesis from measurements, not verified on hardware yet.
+---
+diff --git a/sound/soc/codecs/wcd934x.c b/sound/soc/codecs/wcd934x.c
+index bc41a1466..c42e51114 100644
+--- a/sound/soc/codecs/wcd934x.c
++++ b/sound/soc/codecs/wcd934x.c
+@@ -5090,6 +5090,11 @@ static int wcd934x_codec_enable_adc(struct snd_soc_dapm_widget *w,
+ 	case SND_SOC_DAPM_PRE_PMU:
+ 		wcd934x_codec_set_tx_hold(comp, w->reg, true);
+ 		break;
++	case SND_SOC_DAPM_POST_PMU:
++		/* Let the input settle, then release the hold again */
++		usleep_range(20000, 21000);
++		wcd934x_codec_set_tx_hold(comp, w->reg, false);
++		break;
+ 	default:
+ 		break;
+ 	}
+@@ -5568,13 +5573,17 @@ static const struct snd_soc_dapm_widget wcd934x_dapm_widgets[] = {
+ 			   SND_SOC_DAPM_PRE_PMU | SND_SOC_DAPM_POST_PMU |
+ 			   SND_SOC_DAPM_PRE_PMD | SND_SOC_DAPM_POST_PMD),
+ 	SND_SOC_DAPM_ADC_E("ADC1", NULL, WCD934X_ANA_AMIC1, 7, 0,
+-			   wcd934x_codec_enable_adc, SND_SOC_DAPM_PRE_PMU),
++			   wcd934x_codec_enable_adc,
++			   SND_SOC_DAPM_PRE_PMU | SND_SOC_DAPM_POST_PMU),
+ 	SND_SOC_DAPM_ADC_E("ADC2", NULL, WCD934X_ANA_AMIC2, 7, 0,
+-			   wcd934x_codec_enable_adc, SND_SOC_DAPM_PRE_PMU),
++			   wcd934x_codec_enable_adc,
++			   SND_SOC_DAPM_PRE_PMU | SND_SOC_DAPM_POST_PMU),
+ 	SND_SOC_DAPM_ADC_E("ADC3", NULL, WCD934X_ANA_AMIC3, 7, 0,
+-			   wcd934x_codec_enable_adc, SND_SOC_DAPM_PRE_PMU),
++			   wcd934x_codec_enable_adc,
++			   SND_SOC_DAPM_PRE_PMU | SND_SOC_DAPM_POST_PMU),
+ 	SND_SOC_DAPM_ADC_E("ADC4", NULL, WCD934X_ANA_AMIC4, 7, 0,
+-			   wcd934x_codec_enable_adc, SND_SOC_DAPM_PRE_PMU),
++			   wcd934x_codec_enable_adc,
++			   SND_SOC_DAPM_PRE_PMU | SND_SOC_DAPM_POST_PMU),
+ 	SND_SOC_DAPM_SUPPLY("MIC BIAS1", SND_SOC_NOPM, MIC_BIAS_1, 0,
+ 			    wcd934x_codec_enable_micbias, SND_SOC_DAPM_PRE_PMU |
+ 			    SND_SOC_DAPM_POST_PMU | SND_SOC_DAPM_POST_PMD),

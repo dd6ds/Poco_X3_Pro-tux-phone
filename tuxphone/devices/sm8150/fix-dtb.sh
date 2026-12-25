@@ -19,3 +19,12 @@ if ! fdtget "$dtb" $ufs interconnects >/dev/null 2>&1; then
     fdtput -t s "$dtb" $ufs interconnect-names ufs-ddr cpu-ufs
 fi
 fdtput -t s "$dtb" $ufs limit-gear-rate rate-a
+
+# Microphones: the codec's MCLK is only switched on where the routing asks for
+# it. No playback path uses the codec here, so without this it stays off and
+# recordings are digital silence.
+fdtput -t s "$dtb" /sound audio-routing \
+    RX_BIAS MCLK \
+    AMIC1 MCLK AMIC1 "MIC BIAS1" \
+    AMIC3 MCLK AMIC3 "MIC BIAS3" \
+    AMIC4 MCLK AMIC4 "MIC BIAS1"

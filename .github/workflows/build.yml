@@ -82,5 +82,19 @@ jobs:
 
           Download all files into one folder, then: `bash flash.sh`
           NOTES
-          gh release create "vayu-${{ github.run_number }}" --prerelease --target "$GITHUB_SHA" \
-            --title "Tuxphone vayu #${{ github.run_number }}" --notes-file notes.md images/*
+          cd images
+          # Release assets must be smaller than 2 GiB; flash.sh joins the parts.
+          for f in *.img.xz; do
+            [ "$(stat -c %s "$f")" -ge 2000000000 ] || continue
+            split -b 1900M -d -a 2 "$f" "$f.part"
+            rm "$f"
+            sha256sum "$f".part* >> SHA256SUMS
+          done
+          ls -l
+          echo "::notice title=Files::$(stat -c '%n %s' * | paste -sd '|')"
+          if ! gh release create "vayu-${{ github.run_number }}" --prerelease --target "$GITHUB_SHA" \
+            --title "Tuxphone vayu #${{ github.run_number }}" --notes-file ../notes.md ./* 2> ../err.txt; then
+            cat ../err.txt
+            echo "::error title=Release failed::$(paste -sd ' ' ../err.txt)"
+            exit 1
+          fi

@@ -1,0 +1,7 @@
+#!/bin/sh
+# Adreno 640: with tiled rendering (GMEM) Mesa reads render targets that are
+# already unmapped. The GPU hangs and the shell or the lock screen freezes.
+# Render straight to memory instead. /etc/environment is read by pam_env and,
+# through 99-environment.conf, by the systemd user manager.
+set -eu
+grep -qs '^FD_MESA_DEBUG=' /etc/environment || echo FD_MESA_DEBUG=sysmem >> /etc/environment

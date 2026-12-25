@@ -46,6 +46,19 @@ index 1d450b8..43b0535 100644
  sc7280	fairphone,fp5	Fairphone 5
  sc7280	shift,otter	SHIFTphone 8
 +sm8150	xiaomi,vayu	Xiaomi POCO X3 Pro
+diff --git a/mobile/install.chroot b/mobile/install.chroot
+index 54cbbcc..ba2226f 100755
+--- a/mobile/install.chroot
++++ b/mobile/install.chroot
+@@ -88,7 +88,7 @@ systemd-analyze verify --man=no systemd-sysupdated.service tuxphone-ota-sleep-gu
+ # On immutable /usr, the D-Bus launch helper's build-time group can differ
+ # from the runtime messagebus GID. Delegate just this KDE helper to systemd.
+ # Exercise the same activation path in the disposable VM.
+-if [[ $BOS_DEVICE == sdm845 || $BOS_DEVICE == qemu ]]; then
++if [[ $BOS_DEVICE == sdm845 || $BOS_DEVICE == qemu || $BOS_DEVICE == sm8150 ]]; then
+     name=org.kde.plasma.mobileshell.flashlighthelper
+     service=/usr/share/dbus-1/system-services/$name.service
+     helper=/usr/lib/kf6/kauth/libexec/flashlighthelper
 diff --git a/prepare.sh b/prepare.sh
 index aba870a..7a134ce 100755
 --- a/prepare.sh

@@ -12,6 +12,8 @@ import struct
 import uuid
 import zlib
 
+from shrink_initrd import check_memory, shrink
+
 # Bootloader offsets from the postmarketOS port (header v0, appended DTB)
 PAGE = 4096
 KERNEL_ADDR, RAMDISK_ADDR, TAGS_ADDR = 0x8000, 0x1000000, 0x100
@@ -107,6 +109,8 @@ def main():
     image, initrd = sections[".linux"], sections[".initrd"]
     if image[0x38:0x3C] != b"ARM\x64":
         raise SystemExit("Kernel in the UKI is not an uncompressed arm64 Image")
+    initrd = shrink(initrd)
+    check_memory(image, initrd)
     packed = gzip.compress(image, 9, mtime=0)
     roothash = usr_hash(a.raw)
     for panel in ("huaxing", "tianma"):

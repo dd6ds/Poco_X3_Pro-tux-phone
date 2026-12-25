@@ -56,6 +56,9 @@ install -d "$ifw/novatek"
 install -m644 "$fw"/novatek/j20s_novatek_ts* "$ifw/novatek/"
 install -m755 "$here/prune-firmware.chroot" "$initrd/mkosi.postinst.d/050-vayu-firmware.chroot"
 
+# --- GPU -------------------------------------------------------------------
+install -Dm755 "$here/gpu-workaround.chroot" "$profile/mkosi.postinst.d/050-vayu-gpu.chroot"
+
 # --- package audit ----------------------------------------------------------
 tux=mkosi.profiles/tuxphone
 echo "$kernel|https://gitlab.postmarketos.org/soc/qualcomm-sm8150/linux|POCO X3 Pro device tree, panel and touch drivers|Debian kernel supports vayu" \
