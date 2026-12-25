@@ -1,0 +1,290 @@
+Record videos upright, undistorted and fast enough
+
+The app handed every full camera image (8 or 12 megapixels) to the recorder and
+let it scale to the wanted size. That took longer than one frame, so frames were
+dropped. It also stretched 4:3 to 16:9 and stored the rotation as metadata that
+does not reach the file.
+
+Scale, crop and rotate the image before it is sent, and hand over NV12. That is
+also what players and hardware decoders expect instead of 4:4:4.
+
+A frame that the camera has not renewed is no longer sent twice: QVideoFrame is
+shared, so its new time also changed the copy that still waited in the encoder.
+---
+--- a/src/CMakeLists.txt	2026-12-25 18:09:44.792853509 +0100
++++ b/src/CMakeLists.txt	2026-12-25 18:09:44.827815167 +0100
+@@ -12,6 +12,7 @@
+     plasmacamera/image.cpp
+     plasmacamera/path.cpp
+     plasmacamera/settings.cpp
++    plasmacamera/videoframe.cpp
+     plasmacamera/worker.cpp
+     resources.qrc
+ )
+--- a/src/plasmacamera/videoframe.cpp	1970-01-01 01:00:00.000000000 +0100
++++ b/src/plasmacamera/videoframe.cpp	2026-12-25 18:10:09.508203989 +0100
+@@ -0,0 +1,105 @@
++// SPDX-FileCopyrightText: 2026 dd6ds
++// SPDX-License-Identifier: GPL-2.0-or-later
++
++#include "videoframe.h"
++
++#include <QTransform>
++#include <QVideoFrameFormat>
++
++namespace
++{
++// BT.709, limited range
++inline uchar luma(const uchar *p)
++{
++    return static_cast<uchar>(16 + ((47 * p[0] + 157 * p[1] + 16 * p[2] + 128) >> 8));
++}
++
++void writeNv12(const QImage &rgb, QVideoFrame &frame)
++{
++    const int width = rgb.width();
++    const int height = rgb.height();
++
++    for (int y = 0; y < height; y += 2) {
++        const uchar *in0 = rgb.constScanLine(y);
++        const uchar *in1 = rgb.constScanLine(y + 1);
++        uchar *y0 = frame.bits(0) + static_cast<qsizetype>(y) * frame.bytesPerLine(0);
++        uchar *y1 = y0 + frame.bytesPerLine(0);
++        uchar *uv = frame.bits(1) + static_cast<qsizetype>(y / 2) * frame.bytesPerLine(1);
++
++        for (int x = 0; x < width; x += 2, in0 += 8, in1 += 8) {
++            y0[x] = luma(in0);
++            y0[x + 1] = luma(in0 + 4);
++            y1[x] = luma(in1);
++            y1[x + 1] = luma(in1 + 4);
++
++            const int r = in0[0] + in0[4] + in1[0] + in1[4];
++            const int g = in0[1] + in0[5] + in1[1] + in1[5];
++            const int b = in0[2] + in0[6] + in1[2] + in1[6];
++            uv[x] = static_cast<uchar>(128 + ((-26 * r - 86 * g + 112 * b + 512) >> 10));
++            uv[x + 1] = static_cast<uchar>(128 + ((112 * r - 102 * g - 10 * b + 512) >> 10));
++        }
++    }
++}
++}
++
++QVideoFrame toVideoFrame(const QImage &image, const QSize &landscapeSize, int rotationDegrees, bool mirror)
++{
++    if (image.isNull()) {
++        return {};
++    }
++
++    // Camera images are opaque. Saying so spares a conversion of the full image.
++    QImage::Format format = image.format();
++    if (format == QImage::Format_RGBA8888) {
++        format = QImage::Format_RGBX8888;
++    } else if (format == QImage::Format_ARGB32) {
++        format = QImage::Format_RGB32;
++    }
++
++    QRect crop = image.rect();
++    QSize size = image.size();
++    if (!landscapeSize.isEmpty()) {
++        size = image.width() >= image.height() ? landscapeSize : landscapeSize.transposed();
++        crop.setSize(size.scaled(image.size(), Qt::KeepAspectRatio));
++        crop.moveCenter(image.rect().center());
++        crop &= image.rect();
++        if (size.width() > crop.width()) {
++            size = crop.size(); // do not enlarge
++        }
++    }
++
++    // Shares the pixels of image, which outlives it
++    const QImage view(image.constScanLine(crop.y()) + static_cast<qsizetype>(crop.x()) * (image.depth() / 8),
++                      crop.width(),
++                      crop.height(),
++                      image.bytesPerLine(),
++                      format);
++    QImage small = size == crop.size() ? view : view.scaled(size, Qt::IgnoreAspectRatio, Qt::SmoothTransformation);
++
++    if (mirror) {
++        small = small.flipped(Qt::Vertical);
++    }
++    if (rotationDegrees % 360 != 0) {
++        small = small.transformed(QTransform().rotate(rotationDegrees));
++    }
++    small = small.convertToFormat(QImage::Format_RGBX8888);
++
++    // Chroma is shared by 2x2 pixels
++    const QSize even(small.width() & ~1, small.height() & ~1);
++    if (even != small.size()) {
++        small = small.copy(QRect(QPoint(0, 0), even));
++    }
++
++    QVideoFrameFormat frameFormat(even, QVideoFrameFormat::Format_NV12);
++    frameFormat.setColorSpace(QVideoFrameFormat::ColorSpace_BT709);
++    frameFormat.setColorTransfer(QVideoFrameFormat::ColorTransfer_BT709);
++    frameFormat.setColorRange(QVideoFrameFormat::ColorRange_Video);
++
++    QVideoFrame frame(frameFormat);
++    if (!frame.map(QVideoFrame::WriteOnly)) {
++        return {};
++    }
++    writeNv12(small, frame);
++    frame.unmap();
++    return frame;
++}
+--- a/src/plasmacamera/videoframe.h	1970-01-01 01:00:00.000000000 +0100
++++ b/src/plasmacamera/videoframe.h	2026-12-25 18:10:09.508256280 +0100
+@@ -0,0 +1,17 @@
++// SPDX-FileCopyrightText: 2026 dd6ds
++// SPDX-License-Identifier: GPL-2.0-or-later
++
++#pragma once
++
++#include <QImage>
++#include <QSize>
++#include <QVideoFrame>
++
++/**
++ * Turns a camera image into an upright, small NV12 frame for the encoder.
++ *
++ * landscapeSize is the wanted size with the device held sideways, for example
++ * 1280x720. The image is cropped to its aspect ratio, not stretched. An empty
++ * size keeps the image as large as it is. It is never enlarged.
++ */
++QVideoFrame toVideoFrame(const QImage &image, const QSize &landscapeSize, int rotationDegrees, bool mirror);
+--- a/src/plasmacameramanager.cpp	2026-12-25 18:09:44.792181826 +0100
++++ b/src/plasmacameramanager.cpp	2026-12-25 18:10:09.508089728 +0100
+@@ -6,6 +6,7 @@
+ 
+ #include "camerasettings.h"
+ #include "plasmacamera/path.h"
++#include "plasmacamera/videoframe.h"
+ #include "plasmacameramanager.h"
+ 
+ #include <exiv2/exiv2.hpp>
+@@ -171,9 +172,11 @@
+     m_droppedFrames = false; // reset
+     m_frameRecordingCount = 0; // reset frame count for correct timestamps
+ 
+-    // Set the correct rotation metadata prior to recording
++    // The frames are rotated before they are encoded, it must not change during a recording
++    m_videoRotationDegrees = qRound(outputOrientationDegrees());
++    m_frameRecorded = false;
++
+     QMediaMetaData metaData;
+-    metaData.insert(QMediaMetaData::Orientation, outputOrientationDegrees());
+     metaData.insert(QMediaMetaData::Date, QDateTime::currentDateTime());
+     m_recorder->setMetaData(metaData);
+ 
+@@ -364,27 +367,8 @@
+         break;
+     }
+ 
+-    // Set the resolution
+-    switch (m_videoResolution) {
+-    case ResolutionAuto:
+-        m_recorder->setVideoResolution(QSize());
+-        break;
+-    case Resolution540p:
+-        m_recorder->setVideoResolution(QSize(960, 540));
+-        break;
+-    case Resolution720p:
+-        m_recorder->setVideoResolution(QSize(1280, 720));
+-        break;
+-    case Resolution1080p:
+-        m_recorder->setVideoResolution(QSize(1920, 1080));
+-        break;
+-    case Resolution1440p:
+-        m_recorder->setVideoResolution(QSize(2560, 1440));
+-        break;
+-    case Resolution2160p:
+-        m_recorder->setVideoResolution(QSize(3840, 2160));
+-        break;
+-    }
++    // processVideoFrame() scales, crops and rotates. If the recorder did it, it would stretch the picture.
++    m_recorder->setVideoResolution(QSize());
+ 
+     // Set the frame rate (let recorder decide)
+     // m_recorder->setVideoFrameRate(m_videoRecordingFps);
+@@ -528,8 +512,7 @@
+     // Add to sink
+     m_videoSink->setVideoFrame(frame);
+ 
+-    // Set as video frame for video recording
+-    m_videoFrame = std::move(frame);
++    // processVideoFrame() turns it into a frame for the recording
+     m_frameRecorded = false;
+ }
+ 
+@@ -616,8 +599,39 @@
+     }
+ }
+ 
++QSize PlasmaCameraManager::videoFrameSize() const
++{
++    switch (m_videoResolution) {
++    case Resolution540p:
++        return {960, 540};
++    case Resolution720p:
++        return {1280, 720};
++    case Resolution1080p:
++        return {1920, 1080};
++    case Resolution1440p:
++        return {2560, 1440};
++    case Resolution2160p:
++        return {3840, 2160};
++    case ResolutionAuto:
++        break;
++    }
++    return {};
++}
++
+ void PlasmaCameraManager::processVideoFrame()
+ {
++    if (m_frameRecorded) {
++        // The camera has nothing new, for example with a long exposure
++        m_frameRecordingCount++;
++        return;
++    }
++    m_frameRecorded = true;
++
++    m_videoFrame = toVideoFrame(m_currentFrame, videoFrameSize(), m_videoRotationDegrees, m_plasmaCamera->mirrorOutput());
++    if (!m_videoFrame.isValid()) {
++        return;
++    }
++
+     // Set the time in the video that the frame should show up.
+     // This allows for frames to be dropped without impacting video speed.
+     // TODO: This causes severe frame corruption on devices that drop frames, how do we make it smoother?
+@@ -627,13 +641,9 @@
+ 
+     // Attempt to send frame
+     bool success = m_videoInput.sendVideoFrame(m_videoFrame);
+-    if (success) {
+-        m_frameRecorded = true;
+-    } else {
+-        if (!m_droppedFrames) {
+-            Q_EMIT framesDropped();
+-            m_droppedFrames = true;
+-        }
++    if (!success && !m_droppedFrames) {
++        Q_EMIT framesDropped();
++        m_droppedFrames = true;
+     }
+     m_frameRecordingCount++;
+ }
+--- a/src/plasmacameramanager.h	2026-12-25 18:09:44.792168944 +0100
++++ b/src/plasmacameramanager.h	2026-12-25 18:09:44.828954375 +0100
+@@ -214,6 +214,7 @@
+     void processViewfinderFrame(const QImage &image);
+     void processCaptureImage(const QQueue<QImage> &frames);
+     void processVideoFrame();
++    QSize videoFrameSize() const;
+     void updateFromOrientationSensor();
+ 
+     void setIsSavingVideo(bool isSavingVideo);
+@@ -263,6 +264,7 @@
+     QVideoFrame m_videoFrame;
+     QVideoSink *m_videoSink = nullptr;
+     int m_frameRecordingCount = 0;
++    int m_videoRotationDegrees = 0;
+     bool m_frameRecorded = false;
+ 
+     QMediaCaptureSession m_session;

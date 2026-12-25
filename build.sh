@@ -49,6 +49,11 @@ build_image() {
     mkdir -p "$dev/modemmanager"
     cp "$TOP"/out/modemmanager/{ModemManager,version} "$dev/modemmanager/"
 
+    log "Camera app"
+    docker run --rm -v "$TOP:/src" -w /src debian:sid bash scripts/build-plasma-camera.sh
+    mkdir -p "$dev/plasma-camera"
+    cp "$TOP"/out/plasma-camera/{plasma-camera,version} "$dev/plasma-camera/"
+
     log "Image (this takes a while)"
     (
         cd "$tux"

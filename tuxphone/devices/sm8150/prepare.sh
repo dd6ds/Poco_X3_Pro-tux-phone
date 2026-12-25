@@ -42,7 +42,13 @@ install -m644 "$fw"/ath10k/WCN3990/hw1.0/{board-2,firmware-5}.bin \
 install -Dm644 "$here/ucm/HiFi.conf" "$root/share/alsa/ucm2/Xiaomi/vayu/HiFi.conf"
 install -Dm644 "$here/ucm/vayu.conf" "$root/share/alsa/ucm2/conf.d/sm8150/Xiaomi POCO X3 Pro.conf"
 install -Dm644 "$here/60-vayu-audio.conf" "$root/share/wireplumber/wireplumber.conf.d/60-vayu-audio.conf"
-install -Dm644 "$here/ov8856.yaml" "$root/share/libcamera/ipa/softisp/ov8856.yaml"
+# Cameras: tuning files, camera app with video fixes and 720p as its default
+install -d "$root/share/libcamera/ipa/softisp"
+install -m644 "$here/ov8856.yaml" "$here/imx582.yaml" "$root/share/libcamera/ipa/softisp/"
+install -Dm755 "$here/plasma-camera/plasma-camera" "$root/libexec/vayu-camera/plasma-camera"
+install -Dm644 "$here/plasma-camera/version" "$root/libexec/vayu-camera/version"
+install -Dm755 "$here/plasma-camera.chroot" "$profile/mkosi.postinst.d/050-vayu-camera.chroot"
+install -Dm644 "$here/plasmacamerarc" "$root/lib/tuxphone/settings-policy/plasmacamerarc"
 # Call audio: own service instead of q6voiced, which does not set up the mixer.
 install -Dm755 "$here/vayu-call-audio" "$root/libexec/vayu-call-audio"
 install -Dm644 "$here/vayu-call-audio.service" "$root/lib/systemd/user/vayu-call-audio.service"

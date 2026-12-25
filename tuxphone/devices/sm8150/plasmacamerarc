@@ -1,0 +1,3 @@
+[General]
+# 720p. "Auto" encodes the full camera image, that is too slow.
+videoResolution=2

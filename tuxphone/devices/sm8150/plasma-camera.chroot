@@ -1,0 +1,19 @@
+#!/bin/sh
+# Use our camera app if Debian still has the version that it was built from.
+set -eu
+dir=/usr/libexec/vayu-camera
+want=$(cat $dir/version)
+have=$(dpkg-query -W -f '${Version}' plasma-camera)
+case "$have" in
+"$want"-*)
+    # A library that has changed since would only show when the app is opened
+    if ldd $dir/plasma-camera | grep 'not found'; then
+        echo "WARNING: libraries of the patched plasma-camera are missing. Not using it."
+    else
+        echo "plasma-camera $want with video fixes"
+        install -m755 $dir/plasma-camera /usr/bin/plasma-camera
+    fi ;;
+*)
+    echo "WARNING: plasma-camera $have in the image, patched version is $want. Not using it." ;;
+esac
+rm -r $dir
