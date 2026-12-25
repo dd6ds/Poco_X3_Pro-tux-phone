@@ -142,7 +142,12 @@ sind 720p.
 vayu-Portierung von postmarketOS/Nura (Arseniy Velikanov, Ali Nasrullayev): Kernel-Konfiguration, Patches, Firmware, Audioprofil,
 [noobed-max/vayu-debian-mainline-linux](https://github.com/noobed-max/vayu-debian-mainline-linux) (GPL-2.0): Patches 0100, 0202, 0203 und Device-Tree-Korrekturen,
 [Macieqowski/Linux-duo](https://github.com/Macieqowski/Linux-duo) (GPL-2.0): q6voice-Serie für SM8150, auf Basis des
-Treibers von Stephan Gerhold und anderen,
+Treibers von Stephan Gerhold und anderen, und der Kamera-Teil für SM8150,
 [sm6350-mainline](https://github.com/sm6350-mainline/linux) (GPL-2.0, Luca Weiss): IMX582-Treiber,
 [MyeOS](https://github.com/privacyportalUK/myeos-gm1920): Analyse des Modemabsturzes.
 Die Firmware ist proprietär und wird erst beim Bauen heruntergeladen.
+
+## Lizenz
+
+GPL-2.0, siehe [LICENSE](LICENSE), sofern in einer Datei nichts anderes steht. Die Patches für Kernel, ModemManager,
+plasma-camera und Tuxphones Skripte ändern fremde Arbeit: Dort gelten die Bedingungen des jeweiligen Projekts.

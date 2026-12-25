@@ -145,3 +145,8 @@ driver by Stephan Gerhold and others, and the SM8150 camera part,
 [sm6350-mainline](https://github.com/sm6350-mainline/linux) (GPL-2.0, Luca Weiss): IMX582 driver,
 [MyeOS](https://github.com/privacyportalUK/myeos-gm1920): analysis of the modem crash.
 The firmware is proprietary and is only downloaded at build time.
+
+## Licence
+
+GPL-2.0, see [LICENSE](LICENSE), unless a file says otherwise. The patches for the kernel, ModemManager,
+plasma-camera and Tuxphone's scripts change other people's work: there the terms of the respective project apply.
