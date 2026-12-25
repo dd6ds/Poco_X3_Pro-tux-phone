@@ -69,10 +69,10 @@ Getestet auf einem Telefon (Tianma-Panel) am 25. Dezember 2026:
 
 | Geht | Teilweise | Geht nicht |
 |---|---|---|
-| Start, Display, Touch, SD-Karte | Mikrofon: unteres Mikrofon, nur linker Kanal | Haupt-, Front-, Makro- und Tiefenkamera |
+| Start, Display, Touch, SD-Karte | Mikrofon: unteres Mikrofon, nur linker Kanal | Front-, Makro- und Tiefenkamera |
 | WLAN | | Update-App (kein Server für dieses Gerät) |
 | Lautsprecher, Klinkenbuchse | Videos im Browser: die GPU kann sich aufhängen | |
-| Taschenlampe, Bluetooth-Audio | Ultraweitwinkel-Kamera: Fotos in der Kamera-App, Farben nicht abgestimmt | |
+| Taschenlampe, Bluetooth-Audio | Haupt- und Ultraweitwinkel-Kamera: Fotos und Video, fester Fokus, Farben nicht abgestimmt | |
 | Sperrbildschirm | Anrufe: keine Echo-Unterdrückung, keine Lautstärketasten, nicht über Bluetooth, Bildschirm bleibt am Ohr an | |
 | SMS, mobile Daten (LTE), Anrufe | | |
 
@@ -81,7 +81,7 @@ Oberfläche und Sperrbildschirm froren anfangs durch GPU-Hänger ein. `FD_MESA_D
 > ⚠️ **Für Notrufe nicht auf dieses Telefon verlassen.** Sie sind nicht getestet.
 
 Nicht getestet: Notrufe, Sensoren, Standby, Huaxing-Panel, zweite SIM.
-Der Ladetreiber stoppt bei 4,02 V (etwa 72 %). Die WLAN-Adresse kann sich nach einem Neustart ändern.
+Geladen wird bis 4,30 V, bei Xiaomi bis 4,45 V. Die Temperaturgrenzen der Hardware sind aktiv. Die WLAN-Adresse kann sich nach einem Neustart ändern.
 
 ### Mobile Daten
 
@@ -104,11 +104,18 @@ sudo nmcli con add type gsm ifname '*' con-name mobil apn internet \
   Fach ist aber Platz 2. Korrigierter Dienst in `modemmanager/`.
 - Anrufe ohne Ton: q6voice-Treiber (Patches 0399 bis 0419) und der Dienst `vayu-call-audio`.
 
-### Kamera
+### Kameras
 
-Eingerichtet ist nur die Ultraweitwinkel-Kamera (OV8856), mit den Patches 0500 bis 0502 und der
-Abstimmungsdatei `ov8856.yaml`. Das Bild berechnet libcamera auf der GPU, ohne Xiaomis Bildverarbeitung.
-Für die Hauptkamera (IMX582) und die Frontkamera (S5K3T2) gibt es im Kernel keinen Treiber.
+| Kamera | Sensor | Patches |
+|---|---|---|
+| Hauptkamera, 12 MP (48 MP zusammengefasst) | IMX582 | 0503 bis 0505, Treiber von Luca Weiss für das Fairphone 4 |
+| Ultraweitwinkel, 8 MP | OV8856 | 0500 bis 0502 |
+
+Das Bild berechnet libcamera auf der GPU, ohne Xiaomis Bildverarbeitung. Der Fokusmotor der Hauptkamera
+funktioniert, aber noch stellt nichts automatisch scharf: Er steht auf etwa einem Meter.
+Videos kodiert die CPU. Debians Kamera-App nimmt zu langsam, auf der Seite liegend und verzerrt auf, deshalb
+enthält das Image eine korrigierte (`plasma-camera/`), solange Debian dieselbe Version hat. Voreingestellt
+sind 720p.
 
 ### Gelöste Startprobleme
 
@@ -123,6 +130,7 @@ Für die Hauptkamera (IMX582) und die Frontkamera (S5K3T2) gibt es im Kernel kei
 | `versions.env` | feste Versionen und Prüfsummen |
 | `kernel/` | Konfiguration, Fragment, Patches |
 | `modemmanager/` | Patch für den SIM-Steckplatz |
+| `plasma-camera/` | Patch für Videoaufnahmen |
 | `tuxphone/0001-add-sm8150-vayu.patch` | Änderungen an Tuxphones Skripten |
 | `tuxphone/devices/sm8150/` | Geräteprofil, initrd-Dienst, Gesprächston, `make-boot.py` |
 
@@ -134,5 +142,6 @@ vayu-Portierung von postmarketOS/Nura (Arseniy Velikanov, Ali Nasrullayev): Kern
 [noobed-max/vayu-debian-mainline-linux](https://github.com/noobed-max/vayu-debian-mainline-linux) (GPL-2.0): Patches 0100, 0202, 0203 und Device-Tree-Korrekturen,
 [Macieqowski/Linux-duo](https://github.com/Macieqowski/Linux-duo) (GPL-2.0): q6voice-Serie für SM8150, auf Basis des
 Treibers von Stephan Gerhold und anderen,
+[sm6350-mainline](https://github.com/sm6350-mainline/linux) (GPL-2.0, Luca Weiss): IMX582-Treiber,
 [MyeOS](https://github.com/privacyportalUK/myeos-gm1920): Analyse des Modemabsturzes.
 Die Firmware ist proprietär und wird erst beim Bauen heruntergeladen.

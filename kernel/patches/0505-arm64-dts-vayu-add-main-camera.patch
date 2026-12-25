@@ -1,0 +1,188 @@
+arm64: dts: qcom: sm8150-xiaomi-vayu: add the main camera
+
+IMX582 on CCI0 master 1, four data lanes to CSIPHY1, mounted upside down
+compared to the ultra wide camera, with a DW9800 lens driver. Wiring from
+Xiaomi's vayu-sm8150-camera-sensor-mtp.dtsi (MiCode, branch vayu-r-oss).
+---
+--- a/arch/arm64/boot/dts/qcom/sm8150-xiaomi-vayu-common.dtsi
++++ b/arch/arm64/boot/dts/qcom/sm8150-xiaomi-vayu-common.dtsi
+@@ -1155,7 +1155,8 @@
+ 
+ /*
+  * Cameras. SM8150 has the CSID, VFE and CSIPHY blocks of SDM845 at the same
+- * addresses, with its own clocks. Only the ultra wide camera is described.
++ * addresses, with its own clocks. The main and the ultra wide camera are
++ * described.
+  */
+ / {
+ 	vreg_cam_uw_avdd_2p8: regulator-cam-uw-avdd {
+@@ -1171,9 +1172,112 @@
+ 		pinctrl-names = "default";
+ 		pinctrl-0 = <&cam_uw_avdd_en>;
+ 	};
++
++	/* Switches the 1.1 V supply of the module, made from S8C. */
++	vreg_cam_main_dvdd_1p1: regulator-cam-main-dvdd {
++		compatible = "regulator-fixed";
++		regulator-name = "cam_main_dvdd";
++		regulator-min-microvolt = <1100000>;
++		regulator-max-microvolt = <1100000>;
++		gpio = <&tlmm 59 GPIO_ACTIVE_HIGH>;
++		enable-active-high;
++		startup-delay-us = <5000>;
++		off-on-delay-us = <20000>;
++		vin-supply = <&vreg_s8c_1p3>;
++		pinctrl-names = "default";
++		pinctrl-0 = <&cam_main_dvdd_en>;
++	};
++
++	vreg_cam_main_af_2p8: regulator-cam-main-af {
++		compatible = "regulator-fixed";
++		regulator-name = "cam_main_af";
++		regulator-min-microvolt = <2800000>;
++		regulator-max-microvolt = <2800000>;
++		gpio = <&tlmm 24 GPIO_ACTIVE_HIGH>;
++		enable-active-high;
++		startup-delay-us = <5000>;
++		vin-supply = <&vreg_bob>;
++		pinctrl-names = "default";
++		pinctrl-0 = <&cam_main_af_en>;
++	};
++};
++
++/* Also feeds the pull-ups of the camera I2C buses. The lens needs them while
++ * the sensor is off. */
++&vreg_l1c_1p8 {
++	regulator-always-on;
+ };
+ 
+ &soc {
++	cci0: cci@ac4a000 {
++		compatible = "qcom,sm8250-cci", "qcom,msm8996-cci";
++		reg = <0 0x0ac4a000 0 0x1000>;
++		interrupts = <GIC_SPI 460 IRQ_TYPE_EDGE_RISING>;
++		power-domains = <&camcc TITAN_TOP_GDSC>;
++		clocks = <&camcc CAM_CC_CAMNOC_AXI_CLK>,
++			 <&camcc CAM_CC_SLOW_AHB_CLK_SRC>,
++			 <&camcc CAM_CC_CPAS_AHB_CLK>,
++			 <&camcc CAM_CC_CCI_0_CLK>,
++			 <&camcc CAM_CC_CCI_0_CLK_SRC>;
++		clock-names = "camnoc_axi", "slow_ahb_src", "cpas_ahb",
++			      "cci", "cci_src";
++		assigned-clocks = <&camcc CAM_CC_CAMNOC_AXI_CLK>,
++				  <&camcc CAM_CC_CCI_0_CLK>;
++		assigned-clock-rates = <80000000>, <37500000>;
++		pinctrl-names = "default";
++		pinctrl-0 = <&cci0_m1_default>;
++		#address-cells = <1>;
++		#size-cells = <0>;
++
++		/* Unused, but the driver needs both buses. */
++		i2c-bus@0 {
++			reg = <0>;
++			clock-frequency = <400000>;
++			#address-cells = <1>;
++			#size-cells = <0>;
++		};
++
++		i2c-bus@1 {
++			reg = <1>;
++			clock-frequency = <400000>;
++			#address-cells = <1>;
++			#size-cells = <0>;
++
++			cam_main_lens: camera-lens@c {
++				compatible = "dongwoon,dw9800k";
++				reg = <0x0c>;
++				vdd-supply = <&vreg_cam_main_af_2p8>;
++			};
++
++			camera@10 {
++				compatible = "sony,imx582";
++				reg = <0x10>;
++				clocks = <&camcc CAM_CC_MCLK1_CLK>;
++				assigned-clocks = <&camcc CAM_CC_MCLK1_CLK>;
++				assigned-clock-rates = <19200000>;
++				reset-gpios = <&tlmm 30 GPIO_ACTIVE_LOW>;
++				vana1-supply = <&vreg_bob>;
++				vana2-supply = <&vreg_s5a_2p0>;
++				vif-supply = <&vreg_l1c_1p8>;
++				vdig-supply = <&vreg_cam_main_dvdd_1p1>;
++				pinctrl-names = "default";
++				pinctrl-0 = <&cam_mclk1_default &cam_main_reset>;
++				orientation = <1>;	/* back */
++				rotation = <270>;
++				lens-focus = <&cam_main_lens>;
++
++				port {
++					cam_main_out: endpoint {
++						bus-type = <MEDIA_BUS_TYPE_CSI2_DPHY>;
++						data-lanes = <1 2 3 4>;
++						link-frequencies = /bits/ 64 <600000000>;
++						remote-endpoint = <&csiphy1_in>;
++					};
++				};
++			};
++		};
++	};
++
+ 	cci1: cci@ac4b000 {
+ 		compatible = "qcom,sm8250-cci", "qcom,msm8996-cci";
+ 		reg = <0 0x0ac4b000 0 0x1000>;
+@@ -1339,11 +1443,56 @@
+ 					remote-endpoint = <&cam_uw_out>;
+ 				};
+ 			};
++
++			port@1 {
++				reg = <1>;
++
++				csiphy1_in: endpoint {
++					clock-lanes = <7>;
++					data-lanes = <0 1 2 3>;
++					remote-endpoint = <&cam_main_out>;
++				};
++			};
+ 		};
+ 	};
+ };
+ 
+ &tlmm {
++	cci0_m1_default: cci0-m1-default-state {
++		pins = "gpio19", "gpio20";
++		function = "cci_i2c";
++		drive-strength = <2>;
++		bias-pull-up;
++	};
++
++	cam_mclk1_default: cam-mclk1-default-state {
++		pins = "gpio14";
++		function = "cam_mclk";
++		drive-strength = <2>;
++		bias-disable;
++	};
++
++	cam_main_reset: cam-main-reset-state {
++		pins = "gpio30";
++		function = "gpio";
++		drive-strength = <2>;
++		bias-disable;
++	};
++
++	cam_main_dvdd_en: cam-main-dvdd-en-state {
++		pins = "gpio59";
++		function = "gpio";
++		drive-strength = <2>;
++		bias-disable;
++	};
++
++	cam_main_af_en: cam-main-af-en-state {
++		pins = "gpio24";
++		function = "gpio";
++		drive-strength = <2>;
++		bias-disable;
++	};
++
+ 	cci1_m1_default: cci1-m1-default-state {
+ 		pins = "gpio33", "gpio34";
+ 		function = "cci_i2c";

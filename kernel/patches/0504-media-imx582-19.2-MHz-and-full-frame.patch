@@ -1,0 +1,402 @@
+media: imx582: 19.2 MHz input clock, 4000x3000 mode, get_selection
+
+- The register table is made for 19.2 MHz (0x0136/0x0137), but the driver asked
+  for 24 MHz.
+- Set both PLLs so that the link frequency of 600 MHz is what the sensor really
+  sends: 19.2 MHz / 16 * 1000 = 1200 Mbit/s per lane. 7872 x 3090 clocks give
+  30 frames per second.
+- Add a 4000x3000 mode next to 4000x2256.
+- Power up with the clock running before reset is released.
+---
+--- a/drivers/media/i2c/imx582.c
++++ b/drivers/media/i2c/imx582.c
+@@ -34,7 +34,7 @@
+ /* Exposure control */
+ #define IMX582_REG_EXPOSURE		CCI_REG16(0x0202)
+ #define IMX582_EXPOSURE_MIN		8
+-#define IMX582_EXPOSURE_OFFSET		22
++#define IMX582_EXPOSURE_OFFSET		48
+ #define IMX582_EXPOSURE_STEP		1
+ #define IMX582_EXPOSURE_DEFAULT		0x0648
+ 
+@@ -49,14 +49,24 @@
+ #define IMX582_REG_HOLD		CCI_REG8(0x0104)
+ 
+ /* Input clock rate */
+-#define IMX582_INCLK_RATE	24000000
++#define IMX582_INCLK_RATE	19200000
+ 
+ /* CSI2 HW configuration */
+ #define IMX582_LINK_FREQ	600000000
+ #define IMX582_NUM_DATA_LANES	4
+ 
+-#define IMX582_REG_MIN		0x00
+-#define IMX582_REG_MAX		0xffff
++/* Pixel array. The modes bin 2x2. */
++#define IMX582_ARRAY_WIDTH	8000
++#define IMX582_ARRAY_HEIGHT	6000
++
++/*
++ * Pixel clock: 19.2 MHz / 3 * 285 / (5 * 2) * 4 pixels, 7872 clocks per line
++ * and 3090 lines give 30 frames per second.
++ */
++#define IMX582_PIXEL_RATE	729600000ULL
++#define IMX582_LINE_LENGTH	7872
++#define IMX582_FRAME_LINES	3090
++#define IMX582_FRAME_LINES_MAX	0xffff
+ 
+ /**
+  * struct imx582_reg_list - imx582 sensor register list
+@@ -79,6 +89,7 @@
+  * @vblank_max: Maximum vertical blanking in lines
+  * @pclk: Sensor pixel clock
+  * @link_freq_idx: Link frequency index
++ * @crop: Part of the pixel array that is read out
+  * @reg_list: Register list for sensor mode
+  */
+ struct imx582_mode {
+@@ -91,6 +102,7 @@
+ 	u32 vblank_max;
+ 	u64 pclk;
+ 	u32 link_freq_idx;
++	struct v4l2_rect crop;
+ 	struct imx582_reg_list reg_list;
+ };
+ 
+@@ -148,9 +160,8 @@
+ 	IMX582_LINK_FREQ,
+ };
+ 
+-/* Sensor mode registers */
+-static const struct cci_reg_sequence mode_4000x2256_regs[] = {
+-	// common registers
++/* Registers that all modes share */
++static const struct cci_reg_sequence common_regs[] = {
+ 	{ CCI_REG8(0x0136), 0x13 },
+ 	{ CCI_REG8(0x0137), 0x33 },
+ 	{ CCI_REG8(0x3c7e), 0x02 },
+@@ -262,22 +273,15 @@
+ 	{ CCI_REG8(0xe2a6), 0x32 },
+ 	{ CCI_REG8(0xe2c6), 0x33 },
+ 
+-	// reg_2 4000x2256@30.01fps_759.916Mbps
+ 	{ CCI_REG8(0x0112), 0x0a },
+ 	{ CCI_REG8(0x0113), 0x0a },
+ 	{ CCI_REG8(0x0114), 0x03 },
+ 	{ CCI_REG8(0x0342), 0x1e },
+ 	{ CCI_REG8(0x0343), 0xc0 },
+-	{ CCI_REG8(0x0340), 0x0e },
+-	{ CCI_REG8(0x0341), 0x44 },
+ 	{ CCI_REG8(0x0344), 0x00 },
+ 	{ CCI_REG8(0x0345), 0x00 },
+-	{ CCI_REG8(0x0346), 0x02 },
+-	{ CCI_REG8(0x0347), 0xe8 },
+ 	{ CCI_REG8(0x0348), 0x1f },
+ 	{ CCI_REG8(0x0349), 0x3f },
+-	{ CCI_REG8(0x034a), 0x14 },
+-	{ CCI_REG8(0x034b), 0x87 },
+ 	{ CCI_REG8(0x0900), 0x01 },
+ 	{ CCI_REG8(0x0901), 0x22 },
+ 	{ CCI_REG8(0x0902), 0x08 },
+@@ -292,21 +296,17 @@
+ 	{ CCI_REG8(0x040b), 0x00 },
+ 	{ CCI_REG8(0x040c), 0x0f },
+ 	{ CCI_REG8(0x040d), 0xa0 },
+-	{ CCI_REG8(0x040e), 0x08 },
+-	{ CCI_REG8(0x040f), 0xd0 },
+ 	{ CCI_REG8(0x034c), 0x0f },
+ 	{ CCI_REG8(0x034d), 0xa0 },
+-	{ CCI_REG8(0x034e), 0x08 },
+-	{ CCI_REG8(0x034f), 0xd0 },
+ 	{ CCI_REG8(0x0301), 0x05 },
+ 	{ CCI_REG8(0x0303), 0x02 },
+ 	{ CCI_REG8(0x0305), 0x03 },
+ 	{ CCI_REG8(0x0306), 0x01 },
+-	{ CCI_REG8(0x0307), 0x51 },
++	{ CCI_REG8(0x0307), 0x1d },
+ 	{ CCI_REG8(0x030b), 0x01 },
+-	{ CCI_REG8(0x030d), 0x13 },
+-	{ CCI_REG8(0x030e), 0x07 },
+-	{ CCI_REG8(0x030f), 0x58 },
++	{ CCI_REG8(0x030d), 0x10 },
++	{ CCI_REG8(0x030e), 0x03 },
++	{ CCI_REG8(0x030f), 0xe8 },
+ 	{ CCI_REG8(0x0310), 0x01 },
+ 	{ CCI_REG8(0x3620), 0x00 },
+ 	{ CCI_REG8(0x3621), 0x00 },
+@@ -346,8 +346,6 @@
+ 	{ CCI_REG8(0x3ff5), 0x00 },
+ 	{ CCI_REG8(0x3ffc), 0x04 },
+ 	{ CCI_REG8(0x3ffd), 0xb0 },
+-	{ CCI_REG8(0x0202), 0x0e },
+-	{ CCI_REG8(0x0203), 0x14 },
+ 	{ CCI_REG8(0x0224), 0x01 },
+ 	{ CCI_REG8(0x0225), 0xf4 },
+ 	{ CCI_REG8(0x3fe0), 0x01 },
+@@ -377,20 +375,72 @@
+ 	{ CCI_REG8(0x4035), 0xf0 },
+ };
+ 
++/* Vertical position and size */
++static const struct cci_reg_sequence mode_4000x3000_regs[] = {
++	{ CCI_REG8(0x0346), 0x00 },
++	{ CCI_REG8(0x0347), 0x00 },
++	{ CCI_REG8(0x034a), 0x17 },
++	{ CCI_REG8(0x034b), 0x6f },
++	{ CCI_REG8(0x040e), 0x0b },
++	{ CCI_REG8(0x040f), 0xb8 },
++	{ CCI_REG8(0x034e), 0x0b },
++	{ CCI_REG8(0x034f), 0xb8 },
++};
++
++static const struct cci_reg_sequence mode_4000x2256_regs[] = {
++	{ CCI_REG8(0x0346), 0x02 },
++	{ CCI_REG8(0x0347), 0xe8 },
++	{ CCI_REG8(0x034a), 0x14 },
++	{ CCI_REG8(0x034b), 0x87 },
++	{ CCI_REG8(0x040e), 0x08 },
++	{ CCI_REG8(0x040f), 0xd0 },
++	{ CCI_REG8(0x034e), 0x08 },
++	{ CCI_REG8(0x034f), 0xd0 },
++};
++
+ /* Supported sensor mode configurations */
+-static const struct imx582_mode supported_mode = {
+-	.width = 4000,
+-	.height = 2256,
+-	.hblank = 456, // FIXME
+-	.vblank = 506, // FIXME
+-	.vblank_min = 506, // FIXME
+-	.vblank_max = 32420, // FIXME
+-	.pclk = 619200000, // outputPixelClock?
+-	.link_freq_idx = 0,
+-	.code = MEDIA_BUS_FMT_SRGGB10_1X10,
+-	.reg_list = {
+-		.num_of_regs = ARRAY_SIZE(mode_4000x2256_regs),
+-		.regs = mode_4000x2256_regs,
++static const struct imx582_mode supported_modes[] = {
++	{
++		.width = 4000,
++		.height = 3000,
++		.hblank = IMX582_LINE_LENGTH - 4000,
++		.vblank = IMX582_FRAME_LINES - 3000,
++		.vblank_min = IMX582_FRAME_LINES - 3000,
++		.vblank_max = IMX582_FRAME_LINES_MAX - 3000,
++		.pclk = IMX582_PIXEL_RATE,
++		.link_freq_idx = 0,
++		.code = MEDIA_BUS_FMT_SRGGB10_1X10,
++		.crop = {
++			.left = 0,
++			.top = 0,
++			.width = IMX582_ARRAY_WIDTH,
++			.height = 6000,
++		},
++		.reg_list = {
++			.num_of_regs = ARRAY_SIZE(mode_4000x3000_regs),
++			.regs = mode_4000x3000_regs,
++		},
++	},
++	{
++		.width = 4000,
++		.height = 2256,
++		.hblank = IMX582_LINE_LENGTH - 4000,
++		.vblank = IMX582_FRAME_LINES - 2256,
++		.vblank_min = IMX582_FRAME_LINES - 2256,
++		.vblank_max = IMX582_FRAME_LINES_MAX - 2256,
++		.pclk = IMX582_PIXEL_RATE,
++		.link_freq_idx = 0,
++		.code = MEDIA_BUS_FMT_SRGGB10_1X10,
++		.crop = {
++			.left = 0,
++			.top = 744,
++			.width = IMX582_ARRAY_WIDTH,
++			.height = 4512,
++		},
++		.reg_list = {
++			.num_of_regs = ARRAY_SIZE(mode_4000x2256_regs),
++			.regs = mode_4000x2256_regs,
++		},
+ 	},
+ };
+ 
+@@ -546,7 +596,7 @@
+ 	if (code->index > 0)
+ 		return -EINVAL;
+ 
+-	code->code = supported_mode.code;
++	code->code = supported_modes[0].code;
+ 
+ 	return 0;
+ }
+@@ -563,15 +613,15 @@
+ 				  struct v4l2_subdev_state *sd_state,
+ 				  struct v4l2_subdev_frame_size_enum *fsize)
+ {
+-	if (fsize->index > 0)
++	if (fsize->index >= ARRAY_SIZE(supported_modes))
+ 		return -EINVAL;
+ 
+-	if (fsize->code != supported_mode.code)
++	if (fsize->code != supported_modes[fsize->index].code)
+ 		return -EINVAL;
+ 
+-	fsize->min_width = supported_mode.width;
++	fsize->min_width = supported_modes[fsize->index].width;
+ 	fsize->max_width = fsize->min_width;
+-	fsize->min_height = supported_mode.height;
++	fsize->min_height = supported_modes[fsize->index].height;
+ 	fsize->max_height = fsize->min_height;
+ 
+ 	return 0;
+@@ -646,7 +696,10 @@
+ 
+ 	mutex_lock(&imx582->mutex);
+ 
+-	mode = &supported_mode;
++	mode = v4l2_find_nearest_size(supported_modes,
++				      ARRAY_SIZE(supported_modes),
++				      width, height, fmt->format.width,
++				      fmt->format.height);
+ 	imx582_fill_pad_format(imx582, mode, fmt);
+ 
+ 	if (fmt->which == V4L2_SUBDEV_FORMAT_TRY) {
+@@ -655,9 +708,9 @@
+ 		framefmt = v4l2_subdev_state_get_format(sd_state, fmt->pad);
+ 		*framefmt = fmt->format;
+ 	} else {
++		/* The vblank handler works with the height of the new mode */
++		imx582->cur_mode = mode;
+ 		ret = imx582_update_controls(imx582, mode);
+-		if (!ret)
+-			imx582->cur_mode = mode;
+ 	}
+ 
+ 	mutex_unlock(&imx582->mutex);
+@@ -679,7 +732,7 @@
+ 	struct v4l2_subdev_format fmt = { 0 };
+ 
+ 	fmt.which = sd_state ? V4L2_SUBDEV_FORMAT_TRY : V4L2_SUBDEV_FORMAT_ACTIVE;
+-	imx582_fill_pad_format(imx582, &supported_mode, &fmt);
++	imx582_fill_pad_format(imx582, &supported_modes[0], &fmt);
+ 
+ 	return imx582_set_pad_format(sd, sd_state, &fmt);
+ }
+@@ -695,6 +748,13 @@
+ 	const struct imx582_reg_list *reg_list;
+ 	int ret;
+ 
++	ret = cci_multi_reg_write(imx582->regmap, common_regs,
++				  ARRAY_SIZE(common_regs), NULL);
++	if (ret) {
++		dev_err(imx582->dev, "fail to write common registers\n");
++		return ret;
++	}
++
+ 	/* Write sensor mode registers */
+ 	reg_list = &imx582->cur_mode->reg_list;
+ 	ret = cci_multi_reg_write(imx582->regmap, reg_list->regs,
+@@ -819,7 +879,7 @@
+ 
+ 	/* Request optional reset pin */
+ 	imx582->reset_gpio = devm_gpiod_get_optional(imx582->dev, "reset",
+-						     GPIOD_OUT_LOW);
++						     GPIOD_OUT_HIGH);
+ 	if (IS_ERR(imx582->reset_gpio)) {
+ 		dev_err(imx582->dev, "failed to get reset gpio %ld\n",
+ 			PTR_ERR(imx582->reset_gpio));
+@@ -835,7 +895,8 @@
+ 
+ 	rate = clk_get_rate(imx582->inclk);
+ 	if (rate != IMX582_INCLK_RATE) {
+-		dev_err(imx582->dev, "inclk frequency mismatch\n");
++		dev_err(imx582->dev, "inclk is %lu Hz, expected %u\n", rate,
++			IMX582_INCLK_RATE);
+ 		return -EINVAL;
+ 	}
+ 
+@@ -895,11 +956,37 @@
+ 	.s_stream = imx582_set_stream,
+ };
+ 
++static int imx582_get_selection(struct v4l2_subdev *sd,
++				struct v4l2_subdev_state *sd_state,
++				struct v4l2_subdev_selection *sel)
++{
++	struct imx582 *imx582 = to_imx582(sd);
++
++	switch (sel->target) {
++	case V4L2_SEL_TGT_CROP:
++		mutex_lock(&imx582->mutex);
++		sel->r = imx582->cur_mode->crop;
++		mutex_unlock(&imx582->mutex);
++		return 0;
++	case V4L2_SEL_TGT_CROP_DEFAULT:
++	case V4L2_SEL_TGT_CROP_BOUNDS:
++	case V4L2_SEL_TGT_NATIVE_SIZE:
++		sel->r.left = 0;
++		sel->r.top = 0;
++		sel->r.width = IMX582_ARRAY_WIDTH;
++		sel->r.height = IMX582_ARRAY_HEIGHT;
++		return 0;
++	default:
++		return -EINVAL;
++	}
++}
++
+ static const struct v4l2_subdev_pad_ops imx582_pad_ops = {
+ 	.enum_mbus_code = imx582_enum_mbus_code,
+ 	.enum_frame_size = imx582_enum_frame_size,
+ 	.get_fmt = imx582_get_pad_format,
+ 	.set_fmt = imx582_set_pad_format,
++	.get_selection = imx582_get_selection,
+ };
+ 
+ static const struct v4l2_subdev_ops imx582_subdev_ops = {
+@@ -930,8 +1017,6 @@
+ 		return ret;
+ 	}
+ 
+-	gpiod_set_value_cansleep(imx582->reset_gpio, 0);
+-
+ 	ret = clk_prepare_enable(imx582->inclk);
+ 	if (ret) {
+ 		dev_err(imx582->dev, "fail to enable inclk\n");
+@@ -939,6 +1024,8 @@
+ 	}
+ 
+ 	usleep_range(1000, 1200);
++	gpiod_set_value_cansleep(imx582->reset_gpio, 0);
++	usleep_range(8000, 8500);
+ 
+ 	return 0;
+ 
+@@ -1044,8 +1131,7 @@
+ 	imx582->hblank_ctrl = v4l2_ctrl_new_std(ctrl_hdlr,
+ 						&imx582_ctrl_ops,
+ 						V4L2_CID_HBLANK,
+-						IMX582_REG_MIN,
+-						IMX582_REG_MAX,
++						mode->hblank, mode->hblank,
+ 						1, mode->hblank);
+ 	if (imx582->hblank_ctrl)
+ 		imx582->hblank_ctrl->flags |= V4L2_CTRL_FLAG_READ_ONLY;
+@@ -1055,8 +1141,9 @@
+ 	if (ctrl_hdlr->error) {
+ 		dev_err(imx582->dev, "control init failed: %d\n",
+ 			ctrl_hdlr->error);
++		ret = ctrl_hdlr->error;
+ 		v4l2_ctrl_handler_free(ctrl_hdlr);
+-		return ctrl_hdlr->error;
++		return ret;
+ 	}
+ 
+ 	imx582->sd.ctrl_handler = ctrl_hdlr;
+@@ -1112,7 +1199,7 @@
+ 	}
+ 
+ 	/* Set default mode to max resolution */
+-	imx582->cur_mode = &supported_mode;
++	imx582->cur_mode = &supported_modes[0];
+ 	imx582->vblank = imx582->cur_mode->vblank;
+ 
+ 	ret = imx582_init_controls(imx582);

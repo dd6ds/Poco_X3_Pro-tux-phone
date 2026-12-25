@@ -69,10 +69,10 @@ Tested on one phone (Tianma panel) on 25 December 2026:
 
 | Works | Partly | Does not work |
 |---|---|---|
-| boot, display, touch, SD card | microphone: bottom mic, left channel only | main, front, macro and depth camera |
+| boot, display, touch, SD card | microphone: bottom mic, left channel only | front, macro and depth camera |
 | Wi-Fi | | update app (there is no feed for this device) |
 | speakers, headphone jack | video in the browser: the GPU can hang | |
-| flashlight, Bluetooth audio | ultra wide camera: photos in the camera app, colours not calibrated | |
+| flashlight, Bluetooth audio | main and ultra wide camera: photos and video, fixed focus, colours not calibrated | |
 | lock screen | calls: no echo cancellation, no volume keys, not over Bluetooth, screen stays on at the ear | |
 | SMS, mobile data (LTE), calls | | |
 
@@ -81,7 +81,7 @@ Shell and lock screen used to freeze because of GPU hangs. `FD_MESA_DEBUG=sysmem
 > ⚠️ **Do not rely on this phone for emergency calls.** They are not tested.
 
 Not tested: emergency calls, sensors, suspend, Huaxing panel, a second SIM.
-The charger driver stops at 4.02 V (about 72 %). The Wi-Fi address may change after a reboot.
+The charger stops at 4.30 V, Xiaomi goes to 4.45 V. The hardware's temperature limits are on. The Wi-Fi address may change after a reboot.
 
 ### Mobile data
 
@@ -104,11 +104,17 @@ sudo nmcli con add type gsm ifname '*' con-name mobile apn internet \
   slot 2. Patched daemon in `modemmanager/`.
 - Calls without sound: q6voice driver (patches 0399 to 0419) and the service `vayu-call-audio`.
 
-### Camera
+### Cameras
 
-Only the ultra wide camera (OV8856) is set up, patches 0500 to 0502 and the tuning file `ov8856.yaml`.
-The image is computed by libcamera on the GPU, without Xiaomi's processing.
-The main camera (IMX582) and the front camera (S5K3T2) have no driver in the kernel.
+| Camera | Sensor | Patches |
+|---|---|---|
+| main, 12 MP (48 MP binned) | IMX582 | 0503 to 0505, driver by Luca Weiss for the Fairphone 4 |
+| ultra wide, 8 MP | OV8856 | 0500 to 0502 |
+
+libcamera computes the image on the GPU, without Xiaomi's processing. The lens motor of the main camera
+works, but nothing focuses automatically yet: it rests at about one metre.
+Video is encoded by the CPU. Debian's camera app records too slowly, sideways and stretched, so the image
+has a patched one (`plasma-camera/`), if Debian still has the same version. 720p is the default.
 
 ### Boot problems that are solved here
 
@@ -123,6 +129,7 @@ The main camera (IMX582) and the front camera (S5K3T2) have no driver in the ker
 | `versions.env` | pinned versions and checksums |
 | `kernel/` | config, fragment, patches |
 | `modemmanager/` | patch for the SIM slot |
+| `plasma-camera/` | patch for video recording |
 | `tuxphone/0001-add-sm8150-vayu.patch` | changes to Tuxphone's scripts |
 | `tuxphone/devices/sm8150/` | device profile, initrd service, call audio, `make-boot.py` |
 
@@ -133,6 +140,7 @@ The main camera (IMX582) and the front camera (S5K3T2) have no driver in the ker
 postmarketOS/Nura vayu port (Arseniy Velikanov, Ali Nasrullayev): kernel config, patches, firmware, audio profile,
 [noobed-max/vayu-debian-mainline-linux](https://github.com/noobed-max/vayu-debian-mainline-linux) (GPL-2.0): patches 0100, 0202, 0203 and device tree fixes,
 [Macieqowski/Linux-duo](https://github.com/Macieqowski/Linux-duo) (GPL-2.0): q6voice series for SM8150, based on the
-driver by Stephan Gerhold and others,
+driver by Stephan Gerhold and others, and the SM8150 camera part,
+[sm6350-mainline](https://github.com/sm6350-mainline/linux) (GPL-2.0, Luca Weiss): IMX582 driver,
 [MyeOS](https://github.com/privacyportalUK/myeos-gm1920): analysis of the modem crash.
 The firmware is proprietary and is only downloaded at build time.
