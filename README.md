@@ -70,9 +70,12 @@ Tested on one phone (Tianma panel) on 25 December 2026:
 | Works | Partly | Does not work |
 |---|---|---|
 | boot, display, touch | microphone: bottom mic, left channel only | cameras (not in the device tree) |
-| Wi-Fi | lock screen: froze because of GPU hangs, workaround `FD_MESA_DEBUG=sysmem` | update app (there is no feed for this device) |
+| Wi-Fi | | update app (there is no feed for this device) |
 | speakers | | |
 | flashlight | | |
+| lock screen | | |
+
+Shell and lock screen used to freeze because of GPU hangs. `FD_MESA_DEBUG=sysmem` avoids that.
 
 Not tested: calls, SMS, mobile data, Bluetooth, sensors, suspend, Huaxing panel.
 The charger driver stops at 4.02 V (about 72 %). The Wi-Fi address may change after a reboot.
