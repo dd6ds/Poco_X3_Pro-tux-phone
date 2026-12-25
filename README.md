@@ -69,10 +69,10 @@ Tested on one phone (Tianma panel) on 25 December 2026:
 
 | Works | Partly | Does not work |
 |---|---|---|
-| boot, display, touch, SD card | microphone: bottom mic, left channel only | cameras (not in the device tree) |
+| boot, display, touch, SD card | microphone: bottom mic, left channel only | main, front, macro and depth camera |
 | Wi-Fi | | update app (there is no feed for this device) |
 | speakers, headphone jack | video in the browser: the GPU can hang | |
-| flashlight, Bluetooth audio | | |
+| flashlight, Bluetooth audio | ultra wide camera: photos in the camera app, colours not calibrated | |
 | lock screen | calls: no echo cancellation, no volume keys, not over Bluetooth, screen stays on at the ear | |
 | SMS, mobile data (LTE), calls | | |
 
@@ -103,6 +103,12 @@ sudo nmcli con add type gsm ifname '*' con-name mobile apn internet \
 - "QMI protocol error" when unlocking the SIM: ModemManager sends the PIN to slot 1, the first tray is
   slot 2. Patched daemon in `modemmanager/`.
 - Calls without sound: q6voice driver (patches 0399 to 0419) and the service `vayu-call-audio`.
+
+### Camera
+
+Only the ultra wide camera (OV8856) is set up, patches 0500 to 0502 and the tuning file `ov8856.yaml`.
+The image is computed by libcamera on the GPU, without Xiaomi's processing.
+The main camera (IMX582) and the front camera (S5K3T2) have no driver in the kernel.
 
 ### Boot problems that are solved here
 

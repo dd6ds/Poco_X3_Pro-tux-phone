@@ -69,10 +69,10 @@ Getestet auf einem Telefon (Tianma-Panel) am 25. Dezember 2026:
 
 | Geht | Teilweise | Geht nicht |
 |---|---|---|
-| Start, Display, Touch, SD-Karte | Mikrofon: unteres Mikrofon, nur linker Kanal | Kameras (fehlen im Device-Tree) |
+| Start, Display, Touch, SD-Karte | Mikrofon: unteres Mikrofon, nur linker Kanal | Haupt-, Front-, Makro- und Tiefenkamera |
 | WLAN | | Update-App (kein Server für dieses Gerät) |
 | Lautsprecher, Klinkenbuchse | Videos im Browser: die GPU kann sich aufhängen | |
-| Taschenlampe, Bluetooth-Audio | | |
+| Taschenlampe, Bluetooth-Audio | Ultraweitwinkel-Kamera: Fotos in der Kamera-App, Farben nicht abgestimmt | |
 | Sperrbildschirm | Anrufe: keine Echo-Unterdrückung, keine Lautstärketasten, nicht über Bluetooth, Bildschirm bleibt am Ohr an | |
 | SMS, mobile Daten (LTE), Anrufe | | |
 
@@ -103,6 +103,12 @@ sudo nmcli con add type gsm ifname '*' con-name mobil apn internet \
 - „QMI protocol error" beim Entsperren der SIM: ModemManager schickt die PIN an Platz 1, das erste
   Fach ist aber Platz 2. Korrigierter Dienst in `modemmanager/`.
 - Anrufe ohne Ton: q6voice-Treiber (Patches 0399 bis 0419) und der Dienst `vayu-call-audio`.
+
+### Kamera
+
+Eingerichtet ist nur die Ultraweitwinkel-Kamera (OV8856), mit den Patches 0500 bis 0502 und der
+Abstimmungsdatei `ov8856.yaml`. Das Bild berechnet libcamera auf der GPU, ohne Xiaomis Bildverarbeitung.
+Für die Hauptkamera (IMX582) und die Frontkamera (S5K3T2) gibt es im Kernel keinen Treiber.
 
 ### Gelöste Startprobleme
 

@@ -1,0 +1,244 @@
+arm64: dts: qcom: sm8150-xiaomi-vayu: add the ultra wide camera
+
+OV8856 on CCI1 master 1, two data lanes to CSIPHY0. Wiring from Xiaomi's
+vayu-sm8150-camera-sensor-mtp.dtsi (MiCode, branch vayu-r-oss), CAMSS node
+from the Surface Duo series of https://github.com/Macieqowski/Linux-duo.
+Both CCI buses have to be there: the driver waits for its reset on bus 0 and
+crashes if that one was never set up.
+---
+--- a/arch/arm64/boot/dts/qcom/sm8150-xiaomi-vayu-common.dtsi
++++ b/arch/arm64/boot/dts/qcom/sm8150-xiaomi-vayu-common.dtsi
+@@ -39,6 +39,9 @@
+ /delete-node/ &spss_mem;    /* same size, shifted higher */
+ /delete-node/ &cdsp_mem;    /* same size, shifted higher */
+ 
++#include <dt-bindings/clock/qcom,sm8150-camcc.h>
++#include <dt-bindings/interconnect/qcom,sm8150.h>
++#include <dt-bindings/media/video-interfaces.h>
+ / {
+ 	qcom,msm-id = <QCOM_ID_SM8150 0x20000>; /* SM8150 v2 */
+ 	qcom,board-id = <47 0>;
+@@ -1149,3 +1152,223 @@
+ 
+ 	cd-gpios = <&tlmm 96 GPIO_ACTIVE_HIGH>;
+ };
++
++/*
++ * Cameras. SM8150 has the CSID, VFE and CSIPHY blocks of SDM845 at the same
++ * addresses, with its own clocks. Only the ultra wide camera is described.
++ */
++/ {
++	vreg_cam_uw_avdd_2p8: regulator-cam-uw-avdd {
++		compatible = "regulator-fixed";
++		regulator-name = "cam_uw_avdd";
++		regulator-min-microvolt = <2800000>;
++		regulator-max-microvolt = <2800000>;
++		gpio = <&tlmm 94 GPIO_ACTIVE_HIGH>;
++		enable-active-high;
++		startup-delay-us = <5000>;
++		off-on-delay-us = <20000>;
++		vin-supply = <&vreg_bob>;
++		pinctrl-names = "default";
++		pinctrl-0 = <&cam_uw_avdd_en>;
++	};
++};
++
++&soc {
++	cci1: cci@ac4b000 {
++		compatible = "qcom,sm8250-cci", "qcom,msm8996-cci";
++		reg = <0 0x0ac4b000 0 0x1000>;
++		interrupts = <GIC_SPI 271 IRQ_TYPE_EDGE_RISING>;
++		power-domains = <&camcc TITAN_TOP_GDSC>;
++		clocks = <&camcc CAM_CC_CAMNOC_AXI_CLK>,
++			 <&camcc CAM_CC_SLOW_AHB_CLK_SRC>,
++			 <&camcc CAM_CC_CPAS_AHB_CLK>,
++			 <&camcc CAM_CC_CCI_1_CLK>,
++			 <&camcc CAM_CC_CCI_1_CLK_SRC>;
++		clock-names = "camnoc_axi", "slow_ahb_src", "cpas_ahb",
++			      "cci", "cci_src";
++		assigned-clocks = <&camcc CAM_CC_CAMNOC_AXI_CLK>,
++				  <&camcc CAM_CC_CCI_1_CLK>;
++		assigned-clock-rates = <80000000>, <37500000>;
++		pinctrl-names = "default";
++		pinctrl-0 = <&cci1_m1_default>;
++		#address-cells = <1>;
++		#size-cells = <0>;
++
++		/* Unused, but the driver needs both buses. */
++		i2c-bus@0 {
++			reg = <0>;
++			clock-frequency = <400000>;
++			#address-cells = <1>;
++			#size-cells = <0>;
++		};
++
++		i2c-bus@1 {
++			reg = <1>;
++			clock-frequency = <400000>;
++			#address-cells = <1>;
++			#size-cells = <0>;
++
++			camera@36 {
++				compatible = "ovti,ov8856";
++				reg = <0x36>;
++				clocks = <&camcc CAM_CC_MCLK3_CLK>;
++				clock-names = "xvclk";
++				assigned-clocks = <&camcc CAM_CC_MCLK3_CLK>;
++				assigned-clock-rates = <19200000>;
++				reset-gpios = <&tlmm 28 GPIO_ACTIVE_LOW>;
++				dovdd-supply = <&vreg_l1c_1p8>;
++				avdd-supply = <&vreg_cam_uw_avdd_2p8>;
++				dvdd-supply = <&vreg_s8c_1p3>;
++				pinctrl-names = "default";
++				pinctrl-0 = <&cam_mclk3_default &cam_uw_reset>;
++				orientation = <1>;	/* back */
++				rotation = <90>;
++
++				port {
++					cam_uw_out: endpoint {
++						data-lanes = <1 2>;
++						link-frequencies = /bits/ 64 <720000000 360000000>;
++						remote-endpoint = <&csiphy0_in>;
++					};
++				};
++			};
++		};
++	};
++
++	camss: camss@acb3000 {
++		compatible = "qcom,sm8150-camss";
++		reg = <0 0x0acb3000 0 0x1000>,
++		      <0 0x0acba000 0 0x1000>,
++		      <0 0x0acc8000 0 0x1000>,
++		      <0 0x0ac65000 0 0x1000>,
++		      <0 0x0ac66000 0 0x1000>,
++		      <0 0x0ac67000 0 0x1000>,
++		      <0 0x0ac68000 0 0x1000>,
++		      <0 0x0acaf000 0 0x4000>,
++		      <0 0x0acb6000 0 0x4000>,
++		      <0 0x0acc4000 0 0x4000>;
++		reg-names = "csid0", "csid1", "csid2",
++			    "csiphy0", "csiphy1", "csiphy2", "csiphy3",
++			    "vfe0", "vfe1", "vfe_lite";
++		interrupts = <GIC_SPI 464 IRQ_TYPE_EDGE_RISING>,
++			     <GIC_SPI 466 IRQ_TYPE_EDGE_RISING>,
++			     <GIC_SPI 468 IRQ_TYPE_EDGE_RISING>,
++			     <GIC_SPI 477 IRQ_TYPE_EDGE_RISING>,
++			     <GIC_SPI 478 IRQ_TYPE_EDGE_RISING>,
++			     <GIC_SPI 479 IRQ_TYPE_EDGE_RISING>,
++			     <GIC_SPI 448 IRQ_TYPE_EDGE_RISING>,
++			     <GIC_SPI 465 IRQ_TYPE_EDGE_RISING>,
++			     <GIC_SPI 467 IRQ_TYPE_EDGE_RISING>,
++			     <GIC_SPI 469 IRQ_TYPE_EDGE_RISING>;
++		interrupt-names = "csid0", "csid1", "csid2",
++				  "csiphy0", "csiphy1", "csiphy2", "csiphy3",
++				  "vfe0", "vfe1", "vfe_lite";
++		power-domains = <&camcc IFE_0_GDSC>,
++				<&camcc IFE_1_GDSC>,
++				<&camcc TITAN_TOP_GDSC>;
++		interconnects = <&gem_noc MASTER_AMPSS_M0 0 &config_noc SLAVE_CAMERA_CFG 0>,
++				<&mmss_noc MASTER_CAMNOC_HF0 0 &mc_virt SLAVE_EBI_CH0 0>,
++				<&mmss_noc MASTER_CAMNOC_SF 0 &mc_virt SLAVE_EBI_CH0 0>,
++				<&mmss_noc MASTER_CAMNOC_HF1 0 &mc_virt SLAVE_EBI_CH0 0>;
++		interconnect-names = "cam_ahb", "cam_hf_0_mnoc",
++				     "cam_sf_0_mnoc", "cam_sf_icp_mnoc";
++		vdda-phy-supply = <&vreg_l5a_0p875>;
++		vdda-pll-supply = <&vreg_l3c_1p2>;
++		clocks = <&camcc CAM_CC_CAMNOC_AXI_CLK>,
++			 <&camcc CAM_CC_CPAS_AHB_CLK>,
++			 <&camcc CAM_CC_CPHY_RX_CLK_SRC>,
++			 <&camcc CAM_CC_IFE_0_CSID_CLK>,
++			 <&camcc CAM_CC_IFE_0_CSID_CLK_SRC>,
++			 <&camcc CAM_CC_IFE_1_CSID_CLK>,
++			 <&camcc CAM_CC_IFE_1_CSID_CLK_SRC>,
++			 <&camcc CAM_CC_IFE_LITE_0_CSID_CLK>,
++			 <&camcc CAM_CC_IFE_LITE_0_CSID_CLK_SRC>,
++			 <&camcc CAM_CC_CSIPHY0_CLK>,
++			 <&camcc CAM_CC_CSI0PHYTIMER_CLK>,
++			 <&camcc CAM_CC_CSI0PHYTIMER_CLK_SRC>,
++			 <&camcc CAM_CC_CSIPHY1_CLK>,
++			 <&camcc CAM_CC_CSI1PHYTIMER_CLK>,
++			 <&camcc CAM_CC_CSI1PHYTIMER_CLK_SRC>,
++			 <&camcc CAM_CC_CSIPHY2_CLK>,
++			 <&camcc CAM_CC_CSI2PHYTIMER_CLK>,
++			 <&camcc CAM_CC_CSI2PHYTIMER_CLK_SRC>,
++			 <&camcc CAM_CC_CSIPHY3_CLK>,
++			 <&camcc CAM_CC_CSI3PHYTIMER_CLK>,
++			 <&camcc CAM_CC_CSI3PHYTIMER_CLK_SRC>,
++			 <&gcc GCC_CAMERA_AHB_CLK>,
++			 <&gcc GCC_CAMERA_HF_AXI_CLK>,
++			 <&gcc GCC_CAMERA_SF_AXI_CLK>,
++			 <&camcc CAM_CC_SLOW_AHB_CLK_SRC>,
++			 <&camcc CAM_CC_CORE_AHB_CLK>,
++			 <&camcc CAM_CC_IFE_0_AXI_CLK>,
++			 <&camcc CAM_CC_IFE_0_CLK>,
++			 <&camcc CAM_CC_IFE_0_CPHY_RX_CLK>,
++			 <&camcc CAM_CC_IFE_0_CLK_SRC>,
++			 <&camcc CAM_CC_IFE_1_AXI_CLK>,
++			 <&camcc CAM_CC_IFE_1_CLK>,
++			 <&camcc CAM_CC_IFE_1_CPHY_RX_CLK>,
++			 <&camcc CAM_CC_IFE_1_CLK_SRC>,
++			 <&camcc CAM_CC_IFE_LITE_0_CLK>,
++			 <&camcc CAM_CC_IFE_LITE_0_CPHY_RX_CLK>,
++			 <&camcc CAM_CC_IFE_LITE_0_CLK_SRC>;
++		clock-names = "camnoc_axi", "cpas_ahb", "cphy_rx_src",
++			      "csi0", "csi0_src", "csi1", "csi1_src", "csi2", "csi2_src",
++			      "csiphy0", "csiphy0_timer", "csiphy0_timer_src",
++			      "csiphy1", "csiphy1_timer", "csiphy1_timer_src",
++			      "csiphy2", "csiphy2_timer", "csiphy2_timer_src",
++			      "csiphy3", "csiphy3_timer", "csiphy3_timer_src",
++			      "gcc_camera_ahb", "gcc_camera_axi", "gcc_camera_sf_axi", "slow_ahb_src", "soc_ahb",
++			      "vfe0_axi", "vfe0", "vfe0_cphy_rx", "vfe0_src",
++			      "vfe1_axi", "vfe1", "vfe1_cphy_rx", "vfe1_src",
++			      "vfe_lite", "vfe_lite_cphy_rx", "vfe_lite_src";
++		iommus = <&apps_smmu 0x0840 0x0>, <&apps_smmu 0x0860 0x0>,
++			 <&apps_smmu 0x0a40 0x0>, <&apps_smmu 0x0a60 0x0>,
++			 <&apps_smmu 0x0c40 0x0>, <&apps_smmu 0x0c60 0x0>,
++			 <&apps_smmu 0x0e40 0x0>, <&apps_smmu 0x0e60 0x0>;
++
++		ports {
++			#address-cells = <1>;
++			#size-cells = <0>;
++
++			port@0 {
++				reg = <0>;
++
++				csiphy0_in: endpoint {
++					clock-lanes = <7>;
++					data-lanes = <0 1>;
++					remote-endpoint = <&cam_uw_out>;
++				};
++			};
++		};
++	};
++};
++
++&tlmm {
++	cci1_m1_default: cci1-m1-default-state {
++		pins = "gpio33", "gpio34";
++		function = "cci_i2c";
++		drive-strength = <2>;
++		bias-pull-up;
++	};
++
++	cam_mclk3_default: cam-mclk3-default-state {
++		pins = "gpio16";
++		function = "cam_mclk";
++		drive-strength = <2>;
++		bias-disable;
++	};
++
++	cam_uw_reset: cam-uw-reset-state {
++		pins = "gpio28";
++		function = "gpio";
++		drive-strength = <2>;
++		bias-disable;
++	};
++
++	cam_uw_avdd_en: cam-uw-avdd-en-state {
++		pins = "gpio94";
++		function = "gpio";
++		drive-strength = <2>;
++		bias-disable;
++	};
++};

@@ -1,0 +1,154 @@
+media: ov8856: keep the selected format, report orientation and crop
+
+- Reading the format, or opening the subdevice, reset the Bayer order to the
+  default of the mode. A pipeline set up for BGGR then failed with -EPIPE.
+- Add the orientation and rotation controls from the device tree.
+- Add get_selection. libcamera asks for it.
+---
+--- a/drivers/media/i2c/ov8856.c
++++ b/drivers/media/i2c/ov8856.c
+@@ -27,6 +27,10 @@
+ #define OV8856_REG_CHIP_ID		0x300a
+ #define OV8856_CHIP_ID			0x00885a
+ 
++/* readable pixels */
++#define OV8856_ARRAY_WIDTH		3280
++#define OV8856_ARRAY_HEIGHT		2464
++
+ #define OV8856_REG_MODE_SELECT		0x0100
+ #define OV8856_MODE_STANDBY		0x00
+ #define OV8856_MODE_STREAMING		0x01
+@@ -1887,12 +1891,13 @@
+ 
+ static int ov8856_init_controls(struct ov8856 *ov8856)
+ {
++	struct v4l2_fwnode_device_properties props;
+ 	struct v4l2_ctrl_handler *ctrl_hdlr;
+ 	s64 exposure_max, h_blank;
+ 	int ret;
+ 
+ 	ctrl_hdlr = &ov8856->ctrl_handler;
+-	ret = v4l2_ctrl_handler_init(ctrl_hdlr, 8);
++	ret = v4l2_ctrl_handler_init(ctrl_hdlr, 13);
+ 	if (ret)
+ 		return ret;
+ 
+@@ -1951,6 +1956,14 @@
+ 			  V4L2_CID_HFLIP, 0, 1, 1, 0);
+ 	v4l2_ctrl_new_std(ctrl_hdlr, &ov8856_ctrl_ops,
+ 			  V4L2_CID_VFLIP, 0, 1, 1, 0);
++
++	ret = v4l2_fwnode_device_parse(ov8856->dev, &props);
++	if (ret) {
++		v4l2_ctrl_handler_free(ctrl_hdlr);
++		return ret;
++	}
++	v4l2_ctrl_new_fwnode_properties(ctrl_hdlr, &ov8856_ctrl_ops, &props);
++
+ 	if (ctrl_hdlr->error)
+ 		return ctrl_hdlr->error;
+ 
+@@ -1959,9 +1972,8 @@
+ 	return 0;
+ }
+ 
+-static void ov8856_update_pad_format(struct ov8856 *ov8856,
+-				     const struct ov8856_mode *mode,
+-				     struct v4l2_mbus_framefmt *fmt)
++static int ov8856_update_pad_format(const struct ov8856_mode *mode,
++				    struct v4l2_mbus_framefmt *fmt)
+ {
+ 	int index;
+ 
+@@ -1973,8 +1985,9 @@
+ 	if (index == ARRAY_SIZE(ov8856_mbus_codes))
+ 		index = mode->default_mbus_index;
+ 	fmt->code = ov8856_mbus_codes[index];
+-	ov8856->cur_mbus_index = index;
+ 	fmt->field = V4L2_FIELD_NONE;
++
++	return index;
+ }
+ 
+ static int ov8856_start_streaming(struct ov8856 *ov8856)
+@@ -2121,6 +2134,7 @@
+ 	struct ov8856 *ov8856 = to_ov8856(sd);
+ 	const struct ov8856_mode *mode;
+ 	s32 vblank_def, h_blank;
++	int index;
+ 
+ 	mode = v4l2_find_nearest_size(ov8856->priv_lane->supported_modes,
+ 				      ov8856->modes_size,
+@@ -2128,11 +2142,12 @@
+ 				      fmt->format.height);
+ 
+ 	mutex_lock(&ov8856->mutex);
+-	ov8856_update_pad_format(ov8856, mode, &fmt->format);
++	index = ov8856_update_pad_format(mode, &fmt->format);
+ 	if (fmt->which == V4L2_SUBDEV_FORMAT_TRY) {
+ 		*v4l2_subdev_state_get_format(sd_state, fmt->pad) = fmt->format;
+ 	} else {
+ 		ov8856->cur_mode = mode;
++		ov8856->cur_mbus_index = index;
+ 		__v4l2_ctrl_s_ctrl(ov8856->link_freq, mode->link_freq_index);
+ 		__v4l2_ctrl_s_ctrl_int64(ov8856->pixel_rate,
+ 					 to_rate(ov8856->priv_lane->link_freq_menu_items,
+@@ -2167,11 +2182,13 @@
+ 	struct ov8856 *ov8856 = to_ov8856(sd);
+ 
+ 	mutex_lock(&ov8856->mutex);
+-	if (fmt->which == V4L2_SUBDEV_FORMAT_TRY)
++	if (fmt->which == V4L2_SUBDEV_FORMAT_TRY) {
+ 		fmt->format = *v4l2_subdev_state_get_format(sd_state,
+ 							    fmt->pad);
+-	else
+-		ov8856_update_pad_format(ov8856, ov8856->cur_mode, &fmt->format);
++	} else {
++		fmt->format.code = ov8856_mbus_codes[ov8856->cur_mbus_index];
++		ov8856_update_pad_format(ov8856->cur_mode, &fmt->format);
++	}
+ 
+ 	mutex_unlock(&ov8856->mutex);
+ 
+@@ -2219,7 +2236,7 @@
+ 	struct ov8856 *ov8856 = to_ov8856(sd);
+ 
+ 	mutex_lock(&ov8856->mutex);
+-	ov8856_update_pad_format(ov8856, &ov8856->priv_lane->supported_modes[0],
++	ov8856_update_pad_format(&ov8856->priv_lane->supported_modes[0],
+ 				 v4l2_subdev_state_get_format(fh->state, 0));
+ 	mutex_unlock(&ov8856->mutex);
+ 
+@@ -2230,11 +2247,32 @@
+ 	.s_stream = ov8856_set_stream,
+ };
+ 
++static int ov8856_get_selection(struct v4l2_subdev *sd,
++				struct v4l2_subdev_state *sd_state,
++				struct v4l2_subdev_selection *sel)
++{
++	/* All modes read out the full array, binned or cropped by a few lines. */
++	switch (sel->target) {
++	case V4L2_SEL_TGT_CROP:
++	case V4L2_SEL_TGT_CROP_DEFAULT:
++	case V4L2_SEL_TGT_CROP_BOUNDS:
++	case V4L2_SEL_TGT_NATIVE_SIZE:
++		sel->r.left = 0;
++		sel->r.top = 0;
++		sel->r.width = OV8856_ARRAY_WIDTH;
++		sel->r.height = OV8856_ARRAY_HEIGHT;
++		return 0;
++	default:
++		return -EINVAL;
++	}
++}
++
+ static const struct v4l2_subdev_pad_ops ov8856_pad_ops = {
+ 	.set_fmt = ov8856_set_format,
+ 	.get_fmt = ov8856_get_format,
+ 	.enum_mbus_code = ov8856_enum_mbus_code,
+ 	.enum_frame_size = ov8856_enum_frame_size,
++	.get_selection = ov8856_get_selection,
+ };
+ 
+ static const struct v4l2_subdev_ops ov8856_subdev_ops = {
