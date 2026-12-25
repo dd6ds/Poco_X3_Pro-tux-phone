@@ -6,7 +6,8 @@ releases it from a delayed work once the input has settled. With the hold
 active the microphones on the POCO X3 Pro only record noise that does not
 change with the analog gain.
 
-Status: hypothesis from measurements, not verified on hardware yet.
+Tested on the POCO X3 Pro: the level now follows the analog gain and speech is
+recorded.
 ---
 diff --git a/sound/soc/codecs/wcd934x.c b/sound/soc/codecs/wcd934x.c
 index bc41a1466..c42e51114 100644

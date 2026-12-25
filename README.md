@@ -5,7 +5,7 @@
 Unofficial port of [Tuxphone](https://github.com/LiohMoeller/Tuxphone) (immutable Debian Sid with
 KDE Plasma Mobile) to the **Xiaomi POCO X3 Pro** (`vayu` / `bhima`, Snapdragon 860 / SM8150).
 
-> ⚠️ **Experimental, never started on a real phone so far.** See [Status](#status).
+> ⚠️ **Experimental, tested on a single phone.** See [Status](#status).
 > **Flashing erases all data on the phone.** Keep the MIUI fastboot ROM at hand to go back.
 
 ## What is different from the official devices
@@ -65,17 +65,23 @@ Do not use `flash_all_lock.sh`.
 
 ## Status
 
-Tested without a phone:
+Tested on one phone (Tianma panel) on 25 December 2026:
 
-- patches and mkosi configuration: Tuxphone's `prepare.sh` runs through, mkosi accepts the result
-- boot chain in QEMU (x86, systemd 255): 4K disk → `userdata` → loop → verity → first partitioning →
-  `/` and `/home`, second start, manipulated `/usr` is rejected
-- boot image: byte-identical to `mkbootimg`
-- generic kernel options against Linux 7.0
+| Works | Partly | Does not work |
+|---|---|---|
+| boot, display, touch | microphone: bottom mic, left channel only | cameras (not in the device tree) |
+| Wi-Fi | lock screen: froze because of GPU hangs, workaround `FD_MESA_DEBUG=sysmem` | update app (there is no feed for this device) |
+| speakers | | |
+| flashlight | | |
 
-Not tested: the full image build and everything on the phone. Known limits of the mainline kernel on
-vayu: modem (calls, SMS, data) unreliable, no cameras. Audio, Bluetooth, sensors and suspend: open.
-The charger driver stops at 4.02 V (about 72 %).
+Not tested: calls, SMS, mobile data, Bluetooth, sensors, suspend, Huaxing panel.
+The charger driver stops at 4.02 V (about 72 %). The Wi-Fi address may change after a reboot.
+
+### Boot problems that are solved here
+
+- "Booting OKAY", then back in fastboot: ABL cannot apply Android's `dtbo`. `flash.sh` erases it.
+- Same symptom: kernel and initrd did not fit into the 87 MiB below the first reserved memory
+  region. `shrink_initrd.py` reduces the initrd from 70 to 34 MiB.
 
 ## Layout
 

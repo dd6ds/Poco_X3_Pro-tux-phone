@@ -5,7 +5,7 @@
 Inoffizielle Portierung von [Tuxphone](https://github.com/LiohMoeller/Tuxphone) (unveränderliches
 Debian Sid mit KDE Plasma Mobile) auf das **Xiaomi POCO X3 Pro** (`vayu` / `bhima`, Snapdragon 860 / SM8150).
 
-> ⚠️ **Experimentell, bisher noch nie auf einem echten Telefon gestartet.** Siehe [Stand](#stand).
+> ⚠️ **Experimentell, bisher auf einem einzigen Telefon getestet.** Siehe [Stand](#stand).
 > **Das Flashen löscht alle Daten auf dem Telefon.** Für den Rückweg die MIUI-Fastboot-ROM bereithalten.
 
 ## Unterschiede zu den offiziellen Geräten
@@ -65,17 +65,23 @@ Nicht `flash_all_lock.sh` verwenden.
 
 ## Stand
 
-Ohne Telefon getestet:
+Getestet auf einem Telefon (Tianma-Panel) am 25. Dezember 2026:
 
-- Patches und mkosi-Konfiguration: Tuxphones `prepare.sh` läuft durch, mkosi akzeptiert das Ergebnis
-- Bootkette in QEMU (x86, systemd 255): 4K-Datenträger → `userdata` → Loop → verity → Erstpartitionierung →
-  `/` und `/home`, zweiter Start, manipuliertes `/usr` wird abgelehnt
-- Boot-Image: byteidentisch mit `mkbootimg`
-- allgemeine Kernel-Optionen gegen Linux 7.0
+| Geht | Teilweise | Geht nicht |
+|---|---|---|
+| Start, Display, Touch | Mikrofon: unteres Mikrofon, nur linker Kanal | Kameras (fehlen im Device-Tree) |
+| WLAN | Sperrbildschirm: fror durch GPU-Hänger ein, Abhilfe `FD_MESA_DEBUG=sysmem` | Update-App (kein Server für dieses Gerät) |
+| Lautsprecher | | |
+| Taschenlampe | | |
 
-Nicht getestet: der vollständige Image-Build und alles auf dem Telefon. Bekannte Grenzen des Mainline-Kernels
-auf vayu: Modem (Telefonie, SMS, Daten) unzuverlässig, keine Kameras. Audio, Bluetooth, Sensoren und Standby: offen.
-Der Ladetreiber stoppt bei 4,02 V (etwa 72 %).
+Nicht getestet: Telefonie, SMS, mobile Daten, Bluetooth, Sensoren, Standby, Huaxing-Panel.
+Der Ladetreiber stoppt bei 4,02 V (etwa 72 %). Die WLAN-Adresse kann sich nach einem Neustart ändern.
+
+### Gelöste Startprobleme
+
+- „Booting OKAY", danach wieder Fastboot: ABL kann Androids `dtbo` nicht anwenden. `flash.sh` löscht es.
+- Gleiches Symptom: Kernel und initrd passten nicht in die 87 MiB unterhalb des ersten reservierten
+  Speicherbereichs. `shrink_initrd.py` verkleinert das initrd von 70 auf 34 MiB.
 
 ## Aufbau
 
