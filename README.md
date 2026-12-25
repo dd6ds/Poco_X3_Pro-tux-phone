@@ -72,7 +72,7 @@ Tested on one phone (Tianma panel) on 25 December 2026:
 | boot, display, touch, SD card | microphone: bottom mic, left channel only | front, macro and depth camera |
 | Wi-Fi | | update app (there is no feed for this device) |
 | speakers, headphone jack | video in the browser: the GPU can hang | |
-| flashlight, Bluetooth audio | main and ultra wide camera: photos and video, fixed focus, colours not calibrated | |
+| flashlight, Bluetooth audio | main and ultra wide camera: photos and video, colours not calibrated | |
 | lock screen | calls: no echo cancellation, no volume keys, not over Bluetooth, screen stays on at the ear | |
 | SMS, mobile data (LTE), calls | | |
 
@@ -111,8 +111,9 @@ sudo nmcli con add type gsm ifname '*' con-name mobile apn internet \
 | main, 12 MP (48 MP binned) | IMX582 | 0503 to 0505, driver by Luca Weiss for the Fairphone 4 |
 | ultra wide, 8 MP | OV8856 | 0500 to 0502 |
 
-libcamera computes the image on the GPU, without Xiaomi's processing. The lens motor of the main camera
-works, but nothing focuses automatically yet: it rests at about one metre.
+libcamera computes the image on the GPU, without Xiaomi's processing. It has no autofocus either, so the camera
+app moves the lens of the main camera itself: when the scene changes, and where you tap. The ultra wide
+camera has a fixed focus.
 Video is encoded by the CPU. Debian's camera app records too slowly, sideways and stretched, so the image
 has a patched one (`plasma-camera/`), if Debian still has the same version. 720p is the default.
 
@@ -129,7 +130,7 @@ has a patched one (`plasma-camera/`), if Debian still has the same version. 720p
 | `versions.env` | pinned versions and checksums |
 | `kernel/` | config, fragment, patches |
 | `modemmanager/` | patch for the SIM slot |
-| `plasma-camera/` | patch for video recording |
+| `plasma-camera/` | patches for video recording and autofocus |
 | `tuxphone/0001-add-sm8150-vayu.patch` | changes to Tuxphone's scripts |
 | `tuxphone/devices/sm8150/` | device profile, initrd service, call audio, `make-boot.py` |
 

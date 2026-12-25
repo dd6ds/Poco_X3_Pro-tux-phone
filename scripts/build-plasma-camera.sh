@@ -1,5 +1,5 @@
 #!/bin/bash
-# Build KDE's camera app with the video fixes -> out/plasma-camera/
+# Build KDE's camera app with our patches -> out/plasma-camera/
 # Runs as root in a debian:sid arm64 container: same libraries as the image.
 set -euo pipefail
 . "$(dirname "$0")/common.sh"

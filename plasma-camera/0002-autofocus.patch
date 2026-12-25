@@ -1,0 +1,631 @@
+Autofocus for cameras whose libcamera pipeline has none
+
+libcamera's software image processing has no autofocus algorithm, so the lens
+stays at its rest position.
+
+Move the lens through its V4L2 subdevice, which the device tree assigns to the
+sensor, and keep the position at which the picture has the most contrast. Search
+again when the scene has changed, or at the point that is tapped. Cameras without
+such a lens are not affected.
+---
+diff -ruN a/src/CMakeLists.txt b/src/CMakeLists.txt
+--- a/src/CMakeLists.txt	2026-12-25 18:39:53.925415483 +0100
++++ b/src/CMakeLists.txt	2026-12-25 18:39:53.935311926 +0100
+@@ -8,6 +8,7 @@
+     main.cpp
+     plasmacamera.cpp
+     plasmacameramanager.cpp
++    plasmacamera/autofocus.cpp
+     plasmacamera/converter.cpp
+     plasmacamera/image.cpp
+     plasmacamera/path.cpp
+diff -ruN a/src/contents/ui/camera/Viewfinder.qml b/src/contents/ui/camera/Viewfinder.qml
+--- a/src/contents/ui/camera/Viewfinder.qml	2026-12-25 18:39:30.097843191 +0100
++++ b/src/contents/ui/camera/Viewfinder.qml	2026-12-25 18:39:53.932501881 +0100
+@@ -34,5 +34,41 @@
+         visible: root.camera.available
+         width: parent.width
+         height: parent.height
++
++        TapHandler {
++            onTapped: (eventPoint) => {
++                const area = viewfinder.contentRect;
++                const x = (eventPoint.position.x - area.x) / area.width;
++                const y = (eventPoint.position.y - area.y) / area.height;
++                if (x < 0 || x > 1 || y < 0 || y > 1) {
++                    return;
++                }
++                root.camera.focusAt(x, y);
++                focusRing.x = eventPoint.position.x - focusRing.width / 2;
++                focusRing.y = eventPoint.position.y - focusRing.height / 2;
++                focusAnimation.restart();
++            }
++        }
++
++        Rectangle {
++            id: focusRing
++            width: Kirigami.Units.gridUnit * 4
++            height: width
++            radius: width / 2
++            color: "transparent"
++            border.color: "white"
++            border.width: 2
++            opacity: 0
++
++            SequentialAnimation {
++                id: focusAnimation
++                ParallelAnimation {
++                    NumberAnimation { target: focusRing; property: "scale"; from: 1.4; to: 1; duration: 200; easing.type: Easing.OutCubic }
++                    NumberAnimation { target: focusRing; property: "opacity"; from: 0; to: 1; duration: 100 }
++                }
++                PauseAnimation { duration: 900 }
++                NumberAnimation { target: focusRing; property: "opacity"; to: 0; duration: 300 }
++            }
++        }
+     }
+ }
+\ No newline at end of file
+diff -ruN a/src/plasmacamera/autofocus.cpp b/src/plasmacamera/autofocus.cpp
+--- a/src/plasmacamera/autofocus.cpp	1970-01-01 01:00:00.000000000 +0100
++++ b/src/plasmacamera/autofocus.cpp	2026-12-25 19:09:46.989728378 +0100
+@@ -0,0 +1,354 @@
++// SPDX-FileCopyrightText: 2026 dd6ds
++// SPDX-License-Identifier: GPL-2.0-or-later
++
++#include "autofocus.h"
++
++#include <QDebug>
++#include <QDir>
++#include <QFile>
++
++#include <algorithm>
++#include <cerrno>
++#include <cmath>
++#include <cstring>
++
++#include <fcntl.h>
++#include <linux/videodev2.h>
++#include <sys/ioctl.h>
++#include <time.h>
++#include <unistd.h>
++
++namespace
++{
++constexpr qint64 Ms = 1000 * 1000;
++
++// Voice coils that move in both directions rest in the middle of their range.
++// The rest position is about one metre, infinity is not far below.
++constexpr double RangeBegin = 0.37;
++constexpr double RangeEnd = 0.88;
++constexpr double RangeRest = 0.50;
++
++constexpr int StepFull = 24; // per frame
++constexpr int StepNear = 16;
++constexpr int NearRange = 112;
++
++// The time stamp is taken at the end of the readout. The middle of the picture
++// was exposed about one frame earlier.
++constexpr qint64 ExposedBefore = 33 * Ms;
++
++// How much sharper the best position has to be than the worst. In the dark the
++// noise alone makes a difference.
++constexpr double Dark = 16;
++constexpr double GainDark = 2.0;
++constexpr double Gain = 1.15;
++
++constexpr qint64 LongMove = 25 * Ms;
++
++constexpr qint64 PauseMin = 3000 * Ms;
++constexpr qint64 PauseMax = 24000 * Ms;
++
++qint64 now()
++{
++    timespec t;
++    clock_gettime(CLOCK_MONOTONIC, &t);
++    return t.tv_sec * 1000 * Ms + t.tv_nsec;
++}
++
++QByteArray readFile(const QString &path)
++{
++    QFile file(path);
++    return file.open(QIODevice::ReadOnly) ? file.readAll() : QByteArray();
++}
++}
++
++AutoFocus::~AutoFocus()
++{
++    close();
++}
++
++bool AutoFocus::open(const QString &cameraId)
++{
++    close();
++
++    // libcamera's id is the path of the sensor in the device tree
++    if (!cameraId.startsWith(QLatin1String("/base/"))) {
++        return false;
++    }
++    const QByteArray lens = readFile(QStringLiteral("/sys/firmware/devicetree") + cameraId + QStringLiteral("/lens-focus"));
++    if (lens.isEmpty()) {
++        return false;
++    }
++
++    const QDir devices(QStringLiteral("/sys/class/video4linux"));
++    const QStringList names = devices.entryList({QStringLiteral("v4l-subdev*")}, QDir::Dirs | QDir::NoDotAndDotDot);
++    for (const QString &name : names) {
++        if (readFile(devices.filePath(name) + QStringLiteral("/device/of_node/phandle")) != lens) {
++            continue;
++        }
++        m_fd = ::open(qPrintable(QStringLiteral("/dev/") + name), O_RDWR | O_CLOEXEC);
++        break;
++    }
++    if (m_fd < 0) {
++        return false;
++    }
++
++    v4l2_queryctrl query{};
++    query.id = V4L2_CID_FOCUS_ABSOLUTE;
++    if (ioctl(m_fd, VIDIOC_QUERYCTRL, &query) < 0) {
++        close();
++        return false;
++    }
++    const int range = query.maximum - query.minimum;
++    m_min = query.minimum + qRound(range * RangeBegin);
++    m_max = query.minimum + qRound(range * RangeEnd);
++
++    m_state = State::Start;
++    m_frames = 0;
++    m_point = {0.5, 0.5};
++    m_pause = PauseMin;
++    setLens(query.minimum + qRound(range * RangeRest));
++    qDebug() << "Autofocus: lens range" << m_min << m_max;
++    return true;
++}
++
++void AutoFocus::close()
++{
++    if (m_fd >= 0) {
++        ::close(m_fd);
++    }
++    m_fd = -1;
++    m_moves.clear();
++}
++
++void AutoFocus::focusAt(QPointF point)
++{
++    if (m_fd < 0) {
++        return;
++    }
++    m_point = point;
++    m_pause = PauseMin;
++    startSweep(m_min, m_max, StepFull);
++}
++
++void AutoFocus::setLens(int position)
++{
++    m_position = std::clamp(position, m_min, m_max);
++    v4l2_control control{};
++    control.id = V4L2_CID_FOCUS_ABSOLUTE;
++    control.value = m_position;
++    if (ioctl(m_fd, VIDIOC_S_CTRL, &control) < 0) {
++        qWarning() << "Autofocus: cannot move the lens" << strerror(errno);
++    }
++    m_moves.push_back({now(), m_position});
++    while (m_moves.size() > 64) {
++        m_moves.pop_front();
++    }
++}
++
++int AutoFocus::positionAt(qint64 time) const
++{
++    for (auto move = m_moves.rbegin(); move != m_moves.rend(); ++move) {
++        if (move->time <= time) {
++            return move->position;
++        }
++    }
++    return -1;
++}
++
++AutoFocus::Sharpness AutoFocus::measure(const QImage &image) const
++{
++    // Groups of four pixels, every fourth line: enough detail and less noise
++    constexpr int Group = 4;
++    const int bytes = image.depth() / 8;
++    const int green = 1; // second byte in all formats with 24 or 32 bit
++    const QSize size(image.width() / 4, image.height() / 4);
++    QRect window(QPoint(0, 0), size);
++    window.moveCenter(QPoint(qRound(m_point.x() * image.width()), qRound(m_point.y() * image.height())));
++    window.moveLeft(std::clamp(window.left(), 0, image.width() - size.width()));
++    window.moveTop(std::clamp(window.top(), 0, image.height() - size.height()));
++
++    const int groups = window.width() / Group;
++    std::vector<int> row(groups);
++    qint64 energy = 0;
++    qint64 sum = 0;
++    qint64 count = 0;
++
++    for (int y = window.top(); y <= window.bottom(); y += 4) {
++        const uchar *pixel = image.constScanLine(y) + static_cast<qsizetype>(window.left()) * bytes + green;
++        for (int &value : row) {
++            value = pixel[0] + pixel[bytes] + pixel[2 * bytes] + pixel[3 * bytes];
++            pixel += Group * bytes;
++            sum += value;
++        }
++        for (int i = 2; i < groups; i++) {
++            const qint64 step = row[i] - row[i - 2];
++            energy += step * step;
++        }
++        count += groups;
++    }
++
++    Sharpness result;
++    if (count > 0) {
++        result.brightness = double(sum) / count / Group;
++        // Relative to the brightness, so that a change of the exposure does not count
++        const double mean = result.brightness * Group + 8;
++        result.contrast = double(energy) / count / (mean * mean);
++    }
++    return result;
++}
++
++void AutoFocus::startSweep(int from, int to, int step)
++{
++    from = std::clamp(from, m_min, m_max);
++    m_to = std::clamp(to, m_min, m_max);
++    m_step = step;
++    m_fullRange = from == m_min && m_to == m_max;
++    m_samples.clear();
++    m_state = State::Sweep;
++    setLens(from);
++    m_begin = now() + LongMove;
++}
++
++void AutoFocus::sweep(const Sharpness &current, qint64 exposed)
++{
++    if (exposed < m_begin) {
++        return; // still from before the sweep
++    }
++    const int position = positionAt(exposed);
++    m_samples.push_back({position, current.contrast, current.brightness});
++
++    if (position >= m_to) {
++        finishSweep();
++    } else if (m_position < m_to) {
++        setLens(m_position + std::min(m_step, m_to - m_position));
++    }
++}
++
++void AutoFocus::finishSweep()
++{
++    // Two frames can show the same position
++    std::vector<Sample> samples;
++    double brightness = 0;
++    for (const Sample &sample : m_samples) {
++        brightness += sample.brightness / m_samples.size();
++        if (samples.empty() || sample.position > samples.back().position) {
++            samples.push_back(sample);
++        } else {
++            samples.back().contrast = (samples.back().contrast + sample.contrast) / 2;
++        }
++    }
++
++    // A real peak is wide, a single sample that stands out is noise
++    if (samples.size() > 2) {
++        std::vector<Sample> smooth = samples;
++        for (size_t i = 0; i < samples.size(); i++) {
++            const Sample &before = samples[i > 0 ? i - 1 : i];
++            const Sample &after = samples[i + 1 < samples.size() ? i + 1 : i];
++            smooth[i].contrast = (before.contrast + 2 * samples[i].contrast + after.contrast) / 4;
++        }
++        samples = smooth;
++    }
++
++    const auto byContrast = [](const Sample &a, const Sample &b) {
++        return a.contrast < b.contrast;
++    };
++    const auto best = std::max_element(samples.begin(), samples.end(), byContrast);
++    const auto worst = std::min_element(samples.begin(), samples.end(), byContrast);
++    int target = m_target;
++
++    if (samples.size() < 5 || best->contrast < worst->contrast * (brightness < Dark ? GainDark : Gain)) {
++        // Nothing to see: dark, or a plain wall
++        if (m_fullRange || samples.size() < 5) {
++            target = m_min + qRound((m_max - m_min) * (RangeRest - RangeBegin) / (RangeEnd - RangeBegin));
++        }
++        qDebug() << "Autofocus: no contrast, lens at" << target << "brightness" << brightness;
++    } else if (!m_fullRange && (best == samples.begin() || best == samples.end() - 1)) {
++        // The best position is outside of the small range
++        startSweep(m_min, m_max, StepFull);
++        return;
++    } else {
++        target = best->position;
++        if (best != samples.begin() && best != samples.end() - 1) {
++            // Top of the parabola through the best sample and its neighbours
++            const Sample &a = *(best - 1);
++            const Sample &c = *(best + 1);
++            const double bend = a.contrast - 2 * best->contrast + c.contrast;
++            if (bend < 0) {
++                const double shift = 0.5 * (a.contrast - c.contrast) / bend;
++                target += qRound(shift * (shift > 0 ? c.position - best->position : best->position - a.position));
++            }
++        }
++        qDebug() << "Autofocus: lens at" << target << "contrast" << worst->contrast << "to" << best->contrast << "samples" << samples.size() << "brightness" << brightness;
++    }
++
++    // Look less often as long as nothing comes of it, for example in front of a television
++    m_pause = std::abs(target - m_target) < 24 ? std::min(m_pause * 2, PauseMax) : PauseMin;
++    m_target = target;
++
++    // Always arrive from the same side as in the sweep
++    setLens(target - 48);
++    m_state = State::Settle;
++    m_frames = 0;
++}
++
++void AutoFocus::watch(const Sharpness &current, qint64 time)
++{
++    const auto differs = [](double a, double b, double limit) {
++        return std::abs(a - b) > limit * std::max(b, 1e-6);
++    };
++    const bool changed = differs(current.contrast, m_reference.contrast, 0.40) || differs(current.brightness + 4, m_reference.brightness + 4, 0.40);
++    m_changed = changed ? m_changed + 1 : std::max(0, m_changed - 2);
++
++    // Not while the picture is still moving
++    const bool steady = !differs(current.contrast, m_last.contrast, 0.12) && !differs(current.brightness + 4, m_last.brightness + 4, 0.06);
++    m_steady = steady ? m_steady + 1 : 0;
++    m_last = current;
++
++    if (m_changed >= 10 && time > m_quietUntil && (m_steady >= 5 || m_changed > 90)) {
++        m_point = {0.5, 0.5}; // a point that was tapped belongs to the old scene
++        startSweep(m_target - NearRange, m_target + NearRange, StepNear);
++    }
++}
++
++void AutoFocus::process(const QImage &image, qint64 timestamp)
++{
++    if (m_fd < 0 || image.isNull() || image.depth() < 24) {
++        return;
++    }
++    const Sharpness current = measure(image);
++    m_frames++;
++
++    switch (m_state) {
++    case State::Start:
++        if (m_frames >= 12) {
++            startSweep(m_min, m_max, StepFull);
++        }
++        break;
++
++    case State::Sweep:
++        sweep(current, timestamp - ExposedBefore);
++        break;
++
++    case State::Settle:
++        if (m_frames == 2) {
++            setLens(m_target);
++        } else if (m_frames == 8) {
++            m_reference = current;
++        } else if (m_frames > 8) {
++            m_reference.contrast = 0.7 * m_reference.contrast + 0.3 * current.contrast;
++            m_reference.brightness = 0.7 * m_reference.brightness + 0.3 * current.brightness;
++            if (m_frames == 16) {
++                m_state = State::Locked;
++                m_last = current;
++                m_changed = 0;
++                m_steady = 0;
++                m_quietUntil = timestamp + m_pause;
++            }
++        }
++        break;
++
++    case State::Locked:
++        watch(current, timestamp);
++        break;
++    }
++}
+diff -ruN a/src/plasmacamera/autofocus.h b/src/plasmacamera/autofocus.h
+--- a/src/plasmacamera/autofocus.h	1970-01-01 01:00:00.000000000 +0100
++++ b/src/plasmacamera/autofocus.h	2026-12-25 19:09:46.990039130 +0100
+@@ -0,0 +1,87 @@
++// SPDX-FileCopyrightText: 2026 dd6ds
++// SPDX-License-Identifier: GPL-2.0-or-later
++
++#pragma once
++
++#include <QImage>
++#include <QPointF>
++#include <QString>
++
++#include <deque>
++#include <vector>
++
++/**
++ * Contrast autofocus for cameras whose libcamera pipeline has none.
++ *
++ * It moves the lens through its V4L2 subdevice and looks for the position at
++ * which neighbouring pixels differ most. The lens moves a little with every
++ * frame. The time stamp of a frame tells where the lens was when it was taken.
++ */
++class AutoFocus
++{
++public:
++    ~AutoFocus();
++
++    /// Finds the lens that the device tree assigns to the camera. False if there is none.
++    bool open(const QString &cameraId);
++    void close();
++
++    /// Focus on this point of the unrotated image, (0,0) to (1,1)
++    void focusAt(QPointF point);
++
++    /// Call for every frame. timestamp is that of libcamera, CLOCK_MONOTONIC in ns.
++    void process(const QImage &image, qint64 timestamp);
++
++private:
++    enum class State {
++        Start, // wait for exposure
++        Sweep,
++        Settle,
++        Locked,
++    };
++    struct Sharpness {
++        double contrast = 0;
++        double brightness = 0;
++    };
++    struct Move {
++        qint64 time;
++        int position;
++    };
++    struct Sample {
++        int position;
++        double contrast;
++        double brightness;
++    };
++
++    Sharpness measure(const QImage &image) const;
++    void setLens(int position);
++    int positionAt(qint64 time) const;
++    void startSweep(int from, int to, int step);
++    void sweep(const Sharpness &current, qint64 exposed);
++    void finishSweep();
++    void watch(const Sharpness &now, qint64 time);
++
++    int m_fd = -1;
++    int m_min = 0;
++    int m_max = 0;
++
++    State m_state = State::Start;
++    QPointF m_point{0.5, 0.5};
++    int m_frames = 0;
++
++    std::deque<Move> m_moves;
++    std::vector<Sample> m_samples;
++    int m_position = 0;
++    int m_target = 0;
++    int m_to = 0;
++    int m_step = 0;
++    qint64 m_begin = 0;
++    bool m_fullRange = false;
++
++    Sharpness m_reference;
++    Sharpness m_last;
++    int m_changed = 0;
++    int m_steady = 0;
++    qint64 m_quietUntil = 0;
++    qint64 m_pause = 0;
++};
+diff -ruN a/src/plasmacamera/worker.cpp b/src/plasmacamera/worker.cpp
+--- a/src/plasmacamera/worker.cpp	2026-12-25 18:39:30.099983298 +0100
++++ b/src/plasmacamera/worker.cpp	2026-12-25 18:39:53.934878417 +0100
+@@ -95,6 +95,11 @@
+     m_settings = settings;
+ }
+ 
++void Worker::focusAt(QPointF point)
++{
++    m_autoFocus.focusAt(point);
++}
++
+ void Worker::setError(const QString &errorString)
+ {
+     m_error = true;
+@@ -248,6 +253,10 @@
+         m_converter.convert(image, size, &m_image);
+     }
+ 
++    if (m_mode != CaptureMode::StillImage) {
++        m_autoFocus.process(m_image, static_cast<qint64>(buffer->metadata().timestamp));
++    }
++
+     {
+         // Return request to the free queue to be used for new requests
+         const QMutexLocker lock(&m_freeMutex);
+@@ -291,6 +300,8 @@
+         }
+     }
+ 
++    m_autoFocus.open(QString::fromStdString(m_camera->id()));
++
+     // Start polling for frames
+     m_framePollTimer->start();
+ }
+@@ -299,6 +310,7 @@
+ {
+     qDebug() << "stop view finder";
+     m_framePollTimer->stop();
++    m_autoFocus.close();
+ 
+     if (m_camera) {
+         // All pending requests are cancelled
+diff -ruN a/src/plasmacamera/worker.h b/src/plasmacamera/worker.h
+--- a/src/plasmacamera/worker.h	2026-12-25 18:39:30.099868073 +0100
++++ b/src/plasmacamera/worker.h	2026-12-25 18:39:53.934798899 +0100
+@@ -16,6 +16,7 @@
+ #include <libcamera/libcamera.h>
+ #include <libcamera/framebuffer.h>
+ 
++#include "autofocus.h"
+ #include "converter.h"
+ #include "image.h"
+ #include "settings.h"
+@@ -71,6 +72,9 @@
+ 
+     void setSettings(const Settings &settings);
+ 
++    // Point of the unrotated image, (0,0) to (1,1)
++    void focusAt(QPointF point);
++
+ private Q_SLOTS:
+     void setError(int libcameraError);
+     void setError(const QString &errorString);
+@@ -161,4 +165,5 @@
+     QMutex m_freeMutex;
+ 
+     Settings m_settings;
++    AutoFocus m_autoFocus;
+ };
+diff -ruN a/src/plasmacamera.cpp b/src/plasmacamera.cpp
+--- a/src/plasmacamera.cpp	2026-12-25 18:39:30.097301887 +0100
++++ b/src/plasmacamera.cpp	2026-12-25 18:39:53.932088778 +0100
+@@ -94,6 +94,26 @@
+     return m_errorString;
+ }
+ 
++void PlasmaCamera::focusAt(qreal x, qreal y)
++{
++    if (m_mirrorOutput) {
++        x = 1 - x;
++    }
++    QPointF point(x, y);
++    switch (m_softwareRotationDegrees) {
++    case 90:
++        point = {y, 1 - x};
++        break;
++    case 180:
++        point = {1 - x, 1 - y};
++        break;
++    case 270:
++        point = {1 - y, x};
++        break;
++    }
++    QMetaObject::invokeMethod(m_cameraWorker, "focusAt", Qt::QueuedConnection, Q_ARG(QPointF, point));
++}
++
+ void PlasmaCamera::startCamera()
+ {
+     setActive(true);
+diff -ruN a/src/plasmacamera.h b/src/plasmacamera.h
+--- a/src/plasmacamera.h	2026-12-25 18:39:30.100192657 +0100
++++ b/src/plasmacamera.h	2026-12-25 18:39:53.935242008 +0100
+@@ -93,6 +93,11 @@
+     Q_INVOKABLE bool switchToNextCamera();
+ 
+     /*!
++     * Focuses on a point of the displayed picture, (0,0) is the top left and (1,1) the bottom right.
++     */
++    Q_INVOKABLE void focusAt(qreal x, qreal y);
++
++    /*!
+      * Starts the camera thread if not already started. This starts the viewfinder
+      * for generating previews.
+      *
