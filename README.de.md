@@ -71,13 +71,13 @@ Getestet auf einem Telefon (Tianma-Panel) am 25. Dezember 2026:
 |---|---|---|
 | Start, Display, Touch | Mikrofon: unteres Mikrofon, nur linker Kanal | Kameras (fehlen im Device-Tree) |
 | WLAN | | Update-App (kein Server für dieses Gerät) |
-| Lautsprecher | | |
-| Taschenlampe | | |
+| Lautsprecher, Klinkenbuchse | Videos im Browser: die GPU kann sich aufhängen | |
+| Taschenlampe, Bluetooth-Audio | | |
 | Sperrbildschirm | | |
 
 Oberfläche und Sperrbildschirm froren anfangs durch GPU-Hänger ein. `FD_MESA_DEBUG=sysmem` verhindert das.
 
-Nicht getestet: Telefonie, SMS, mobile Daten, Bluetooth, Sensoren, Standby, Huaxing-Panel.
+Nicht getestet: Telefonie, SMS, mobile Daten, Sensoren, Standby, Huaxing-Panel.
 Der Ladetreiber stoppt bei 4,02 V (etwa 72 %). Die WLAN-Adresse kann sich nach einem Neustart ändern.
 
 ### Gelöste Startprobleme

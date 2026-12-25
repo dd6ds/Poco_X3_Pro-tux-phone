@@ -28,3 +28,21 @@ fdtput -t s "$dtb" /sound audio-routing \
     AMIC1 MCLK AMIC1 "MIC BIAS1" \
     AMIC3 MCLK AMIC3 "MIC BIAS3" \
     AMIC4 MCLK AMIC4 "MIC BIAS1"
+
+# Headphone jack: playback link to the codec (SLIMBUS_0_RX = 2, AIF1_PB = 0),
+# a copy of the capture link (SLIMBUS_0_TX = 3, AIF1_CAP = 1). It has to come
+# last: the order of the links sets the PCM numbers. fdtput would put it first.
+dtc -q -I dtb -O dts "$dtb" | awk '
+    /slimcap-dai-link \{/ { copy = 1 }
+    { print }
+    copy {
+        gsub(/slimcap-dai-link/, "slim-dai-link"); gsub(/SLIM Capture/, "SLIM Playback")
+        gsub(/ 0x03>/, " 0x02>"); gsub(/ 0x01>/, " 0x00>")
+        block = block $0 "\n"
+        depth += gsub(/\{/, "{") - gsub(/\}/, "}")
+        if (depth == 0) { printf "\n%s", block; copy = 0 }
+    }' | dtc -q -I dts -O dtb -o "$dtb.new" -
+[ "$(fdtget -t x "$dtb.new" /sound/slim-dai-link/cpu sound-dai | cut -d' ' -f2)" = 2 ]
+[ "$(fdtget -t x "$dtb.new" /sound/slim-dai-link/codec sound-dai | cut -d' ' -f2)" = 0 ]
+[ "$(fdtget -l "$dtb.new" /sound | tail -1)" = slim-dai-link ]
+mv "$dtb.new" "$dtb"

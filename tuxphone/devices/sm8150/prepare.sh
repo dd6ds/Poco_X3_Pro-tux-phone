@@ -41,6 +41,7 @@ install -m644 "$fw"/ath10k/WCN3990/hw1.0/{board-2,firmware-5}.bin \
     "$root/lib/firmware/ath10k/WCN3990/hw1.0/"
 install -Dm644 "$here/ucm/HiFi.conf" "$root/share/alsa/ucm2/Xiaomi/vayu/HiFi.conf"
 install -Dm644 "$here/ucm/vayu.conf" "$root/share/alsa/ucm2/conf.d/sm8150/Xiaomi POCO X3 Pro.conf"
+install -Dm644 "$here/60-vayu-audio.conf" "$root/share/wireplumber/wireplumber.conf.d/60-vayu-audio.conf"
 # rmtfs uses the modem partitions, not a directory.
 install -d "$root/lib/systemd/system/rmtfs-dir.service.d"
 printf '[Unit]\nConditionFirmware=!device-tree-compatible(qcom,sm8150)\n' \

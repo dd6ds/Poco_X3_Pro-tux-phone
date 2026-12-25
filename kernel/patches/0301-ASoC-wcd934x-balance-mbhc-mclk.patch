@@ -1,0 +1,40 @@
+ASoC: codecs: wcd934x: do not drop MCLK more often than it was requested
+
+The headset detection enables the mic bias once per plug event, but disables
+it up to three times: twice when a headphone without a microphone is detected
+and once more when the plug is removed. wcd934x_micbias_control() tolerates
+this, the MCLK handling in wcd934x_mbhc_request_micbias() does not. The clock
+and sysclk_users become unbalanced ("ln_bb_clk2 already disabled"), the codec
+is no longer clocked and stays silent until the next reboot.
+
+Only release the votes the headset detection really holds.
+---
+--- a/sound/soc/codecs/wcd934x.c
++++ b/sound/soc/codecs/wcd934x.c
+@@ -545,6 +545,8 @@
+ 	int dmic_sample_rate;
+ 	int comp_enabled[COMPANDER_MAX];
+ 	int sysclk_users;
++	/* MCLK votes held by the headset detection */
++	atomic_t mbhc_mclk_users;
+ 	struct mutex sysclk_mutex;
+ 	/* mbhc module */
+ 	struct wcd_mbhc *mbhc;
+@@ -2457,12 +2459,15 @@
+ 	struct wcd934x_codec *wcd = dev_get_drvdata(component->dev);
+ 	int ret;
+ 
+-	if (req == MICB_ENABLE)
++	if (req == MICB_ENABLE) {
+ 		__wcd934x_cdc_mclk_enable(wcd, true);
++		atomic_inc(&wcd->mbhc_mclk_users);
++	}
+ 
+ 	ret = wcd934x_micbias_control(component, micb_num, req, false);
+ 
+-	if (req == MICB_DISABLE)
++	/* The headset detection may disable the bias more often than it enabled it */
++	if (req == MICB_DISABLE && atomic_dec_if_positive(&wcd->mbhc_mclk_users) >= 0)
+ 		__wcd934x_cdc_mclk_enable(wcd, false);
+ 
+ 	return ret;
