@@ -1,0 +1,23 @@
+arm64: dts: qcom: sm8150-xiaomi-vayu: charge to 4.30 V
+
+4.02 V stopped at about 70 %. Xiaomi charges to 4.45 V, the driver accepts up
+to 4.40 V. The charger limits charging by temperature on its own: JEITA_EN_CFG
+(0x1090) reads 0x1b, hard limits on. Measured with 1.6 to 1.7 A into the
+battery: 36 C at the start, 31 C at 76 %.
+---
+--- a/arch/arm64/boot/dts/qcom/sm8150-xiaomi-vayu-common.dtsi
++++ b/arch/arm64/boot/dts/qcom/sm8150-xiaomi-vayu-common.dtsi
+@@ -76,10 +76,10 @@
+ 		 */
+ 		voltage-max-design-microvolt = <3799168>;
+ 		/*
+-		 * Charge voltage actually programmed: 4.02 V, the ceiling the
+-		 * value above gave with the old SMB2 conversion on pm8150b.
++		 * Charge voltage actually programmed. Downstream goes to 4.45 V.
++		 * The charger's own JEITA limits are on (JEITA_EN_CFG = 0x1b).
+ 		 */
+-		constant-charge-voltage-max-microvolt = <4020000>;
++		constant-charge-voltage-max-microvolt = <4300000>;
+ 	};
+ 
+ 	chosen {
