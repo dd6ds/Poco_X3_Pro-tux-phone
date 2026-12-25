@@ -46,3 +46,53 @@ dtc -q -I dtb -O dts "$dtb" | awk '
 [ "$(fdtget -t x "$dtb.new" /sound/slim-dai-link/codec sound-dai | cut -d' ' -f2)" = 0 ]
 [ "$(fdtget -l "$dtb.new" /sound | tail -1)" = slim-dai-link ]
 mv "$dtb.new" "$dtb"
+
+# Call audio (q6voice): voice services of the audio DSP and the VoiceMMode1
+# front end. Its link comes last as well, see above.
+apr=/soc@0/remoteproc@17300000/glink-edge/apr
+free_ph() {
+    dtc -q -I dtb -O dts "$dtb" | sed -n 's/.*[^,]phandle = <\(0x[0-9a-f]*\)>;.*/\1/p' |
+        while read -r n; do echo $((n + 1)); done | sort -n | tail -1
+}
+for svc in "9 qcom,q6mvm" "a qcom,q6cvs" "b qcom,q6cvp"; do
+    node=$apr/apr-service@${svc% *}
+    fdtput -c "$dtb" "$node"
+    fdtput -t x "$dtb" "$node" reg "${svc% *}"
+    fdtput -t s "$dtb" "$node" compatible "${svc#* }"
+done
+dais=$apr/apr-service@9/dais
+fdtput -c "$dtb" $dais
+fdtput -t s "$dtb" $dais compatible qcom,q6voice-dais
+fdtput "$dtb" $dais qcom,cvd-v2.3
+fdtput -t x "$dtb" $dais "#address-cells" 1
+fdtput -t x "$dtb" $dais "#size-cells" 0
+fdtput -t x "$dtb" $dais "#sound-dai-cells" 1
+fdtput -t u "$dtb" $dais phandle "$(free_ph)"
+fdtput -c "$dtb" $dais/dai@1
+fdtput -t x "$dtb" $dais/dai@1 reg 1
+dtc -q -I dtb -O dts "$dtb" | awk -v dais="0x$(ph $dais)" '
+    { print }
+    /slim-dai-link \{/ { copy = 1 }
+    copy {
+        depth += gsub(/\{/, "{") - gsub(/\}/, "}")
+        if (depth == 0) {
+            print "\n\t\tvoicemmode1-dai-link {\n\t\t\tlink-name = \"VoiceMMode1\";\n"
+            print "\t\t\tcpu {\n\t\t\t\tsound-dai = <" dais " 0x01>;\n\t\t\t};\n\t\t};"
+            copy = 0
+        }
+    }' | dtc -q -I dts -O dtb -o "$dtb.new" -
+[ "$(fdtget -l "$dtb.new" /sound | tail -1)" = voicemmode1-dai-link ]
+mv "$dtb.new" "$dtb"
+
+# Modem data path (IPA 4.1). Disabled in the tree, but ModemManager only finds
+# the modem with it. Same setup as sm8150-xiaomi-raphael.dts.
+ipa=/soc@0/ipa@1e00000
+fwmem=/reserved-memory/memory@98f00000
+[ "$(fdtget -t x "$dtb" $fwmem reg)" = "0 98f00000 0 10000" ]
+if ! ph $fwmem >/dev/null 2>&1; then
+    fdtput -t u "$dtb" $fwmem phandle "$(free_ph)"
+fi
+fdtput -t x "$dtb" $ipa memory-region "$(ph $fwmem)"
+fdtput -t s "$dtb" $ipa firmware-name qcom/sm8150/Xiaomi/vayu/ipa_fws.mbn
+fdtput -t s "$dtb" $ipa qcom,gsi-loader self
+fdtput -t s "$dtb" $ipa status okay

@@ -69,16 +69,40 @@ Getestet auf einem Telefon (Tianma-Panel) am 25. Dezember 2026:
 
 | Geht | Teilweise | Geht nicht |
 |---|---|---|
-| Start, Display, Touch | Mikrofon: unteres Mikrofon, nur linker Kanal | Kameras (fehlen im Device-Tree) |
+| Start, Display, Touch, SD-Karte | Mikrofon: unteres Mikrofon, nur linker Kanal | Kameras (fehlen im Device-Tree) |
 | WLAN | | Update-App (kein Server für dieses Gerät) |
 | Lautsprecher, Klinkenbuchse | Videos im Browser: die GPU kann sich aufhängen | |
 | Taschenlampe, Bluetooth-Audio | | |
-| Sperrbildschirm | | |
+| Sperrbildschirm | Anrufe: keine Echo-Unterdrückung, keine Lautstärketasten, nicht über Bluetooth, Bildschirm bleibt am Ohr an | |
+| SMS, mobile Daten (LTE), Anrufe | | |
 
 Oberfläche und Sperrbildschirm froren anfangs durch GPU-Hänger ein. `FD_MESA_DEBUG=sysmem` verhindert das.
 
-Nicht getestet: Telefonie, SMS, mobile Daten, Sensoren, Standby, Huaxing-Panel.
+> ⚠️ **Für Notrufe nicht auf dieses Telefon verlassen.** Sie sind nicht getestet.
+
+Nicht getestet: Notrufe, Sensoren, Standby, Huaxing-Panel, zweite SIM.
 Der Ladetreiber stoppt bei 4,02 V (etwa 72 %). Die WLAN-Adresse kann sich nach einem Neustart ändern.
+
+### Mobile Daten
+
+Die SIM-PIN am Telefon eingeben, dann die Verbindung einmal anlegen, mit dem APN deines Anbieters:
+
+```bash
+sudo nmcli con add type gsm ifname '*' con-name mobil apn internet \
+    gsm.home-only yes gsm.pin-flags 4 gsm.password-flags 4
+```
+
+`home-only` schaltet sie beim Roaming ab. Ohne die beiden Flags verdeckt ein zweites PIN-Fenster das erste.
+
+### Gelöste Modemprobleme
+
+- Das Netzwerk blieb stehen, sobald die Datenschnittstelle startete: Im Treiber für IPA v4.1 waren
+  Kanal und Endpunkt vertauscht (Patch 0302).
+- Modemabsturz `rflm_qlnk_ls_retry_cnt < 2` nach einigen Sekunden: `fw_devlink.sync_state=timeout` auf
+  der Kernel-Kommandozeile. [MyeOS](https://github.com/privacyportalUK/myeos-gm1920) beschreibt beides.
+- „QMI protocol error" beim Entsperren der SIM: ModemManager schickt die PIN an Platz 1, das erste
+  Fach ist aber Platz 2. Korrigierter Dienst in `modemmanager/`.
+- Anrufe ohne Ton: q6voice-Treiber (Patches 0399 bis 0419) und der Dienst `vayu-call-audio`.
 
 ### Gelöste Startprobleme
 
@@ -92,13 +116,17 @@ Der Ladetreiber stoppt bei 4,02 V (etwa 72 %). Die WLAN-Adresse kann sich nach e
 |---|---|
 | `versions.env` | feste Versionen und Prüfsummen |
 | `kernel/` | Konfiguration, Fragment, Patches |
+| `modemmanager/` | Patch für den SIM-Steckplatz |
 | `tuxphone/0001-add-sm8150-vayu.patch` | Änderungen an Tuxphones Skripten |
-| `tuxphone/devices/sm8150/` | Geräteprofil, initrd-Dienst, `make-boot.py` |
+| `tuxphone/devices/sm8150/` | Geräteprofil, initrd-Dienst, Gesprächston, `make-boot.py` |
 
 ## Dank
 
 [Tuxphone](https://github.com/LiohMoeller/Tuxphone) (Lioh Möller),
 [BengalOS](https://salsa.debian.org/BengalOS-team/bengalos-recipes),
 vayu-Portierung von postmarketOS/Nura (Arseniy Velikanov, Ali Nasrullayev): Kernel-Konfiguration, Patches, Firmware, Audioprofil,
-[noobed-max/vayu-debian-mainline-linux](https://github.com/noobed-max/vayu-debian-mainline-linux) (GPL-2.0): Patches 0100, 0202, 0203 und Device-Tree-Korrekturen.
+[noobed-max/vayu-debian-mainline-linux](https://github.com/noobed-max/vayu-debian-mainline-linux) (GPL-2.0): Patches 0100, 0202, 0203 und Device-Tree-Korrekturen,
+[Macieqowski/Linux-duo](https://github.com/Macieqowski/Linux-duo) (GPL-2.0): q6voice-Serie für SM8150, auf Basis des
+Treibers von Stephan Gerhold und anderen,
+[MyeOS](https://github.com/privacyportalUK/myeos-gm1920): Analyse des Modemabsturzes.
 Die Firmware ist proprietär und wird erst beim Bauen heruntergeladen.

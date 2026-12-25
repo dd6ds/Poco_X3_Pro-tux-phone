@@ -67,6 +67,10 @@ def usr_hash(raw, usr=USR_ARM64, verity=USR_VERITY_ARM64):
 def cmdline(roothash, debug=False):
     args = [
         "root=PARTLABEL=Tuxphone-root", "rw",
+        # The camera clock controller has no driver here, so rpmhpd would keep
+        # its boot-time votes for all power domains forever. The modem then
+        # crashes on its first wake-up (rflm_qlnk_ls_retry_cnt < 2).
+        "fw_devlink.sync_state=timeout",
         "mount.usr=/dev/mapper/usr", "mount.usrflags=ro",
         f"usrhash={roothash}",
         "systemd.mount-extra=PARTLABEL=Tuxphone-home:/home",

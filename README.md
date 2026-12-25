@@ -69,16 +69,40 @@ Tested on one phone (Tianma panel) on 25 December 2026:
 
 | Works | Partly | Does not work |
 |---|---|---|
-| boot, display, touch | microphone: bottom mic, left channel only | cameras (not in the device tree) |
+| boot, display, touch, SD card | microphone: bottom mic, left channel only | cameras (not in the device tree) |
 | Wi-Fi | | update app (there is no feed for this device) |
 | speakers, headphone jack | video in the browser: the GPU can hang | |
 | flashlight, Bluetooth audio | | |
-| lock screen | | |
+| lock screen | calls: no echo cancellation, no volume keys, not over Bluetooth, screen stays on at the ear | |
+| SMS, mobile data (LTE), calls | | |
 
 Shell and lock screen used to freeze because of GPU hangs. `FD_MESA_DEBUG=sysmem` avoids that.
 
-Not tested: calls, SMS, mobile data, sensors, suspend, Huaxing panel.
+> ⚠️ **Do not rely on this phone for emergency calls.** They are not tested.
+
+Not tested: emergency calls, sensors, suspend, Huaxing panel, a second SIM.
 The charger driver stops at 4.02 V (about 72 %). The Wi-Fi address may change after a reboot.
+
+### Mobile data
+
+Enter the SIM PIN on the phone, then create the connection once. Take the APN of your provider:
+
+```bash
+sudo nmcli con add type gsm ifname '*' con-name mobile apn internet \
+    gsm.home-only yes gsm.pin-flags 4 gsm.password-flags 4
+```
+
+`home-only` keeps it off while roaming. Without the two flags a second PIN dialog covers the first one.
+
+### Modem problems that are solved here
+
+- Networking froze as soon as the data interface came up: channel and endpoint were swapped in the
+  IPA v4.1 driver (patch 0302).
+- Modem crash `rflm_qlnk_ls_retry_cnt < 2` after a few seconds: `fw_devlink.sync_state=timeout` on the
+  kernel command line. [MyeOS](https://github.com/privacyportalUK/myeos-gm1920) describes both.
+- "QMI protocol error" when unlocking the SIM: ModemManager sends the PIN to slot 1, the first tray is
+  slot 2. Patched daemon in `modemmanager/`.
+- Calls without sound: q6voice driver (patches 0399 to 0419) and the service `vayu-call-audio`.
 
 ### Boot problems that are solved here
 
@@ -92,13 +116,17 @@ The charger driver stops at 4.02 V (about 72 %). The Wi-Fi address may change af
 |---|---|
 | `versions.env` | pinned versions and checksums |
 | `kernel/` | config, fragment, patches |
+| `modemmanager/` | patch for the SIM slot |
 | `tuxphone/0001-add-sm8150-vayu.patch` | changes to Tuxphone's scripts |
-| `tuxphone/devices/sm8150/` | device profile, initrd service, `make-boot.py` |
+| `tuxphone/devices/sm8150/` | device profile, initrd service, call audio, `make-boot.py` |
 
 ## Credits
 
 [Tuxphone](https://github.com/LiohMoeller/Tuxphone) (Lioh Möller),
 [BengalOS](https://salsa.debian.org/BengalOS-team/bengalos-recipes),
 postmarketOS/Nura vayu port (Arseniy Velikanov, Ali Nasrullayev): kernel config, patches, firmware, audio profile,
-[noobed-max/vayu-debian-mainline-linux](https://github.com/noobed-max/vayu-debian-mainline-linux) (GPL-2.0): patches 0100, 0202, 0203 and device tree fixes.
+[noobed-max/vayu-debian-mainline-linux](https://github.com/noobed-max/vayu-debian-mainline-linux) (GPL-2.0): patches 0100, 0202, 0203 and device tree fixes,
+[Macieqowski/Linux-duo](https://github.com/Macieqowski/Linux-duo) (GPL-2.0): q6voice series for SM8150, based on the
+driver by Stephan Gerhold and others,
+[MyeOS](https://github.com/privacyportalUK/myeos-gm1920): analysis of the modem crash.
 The firmware is proprietary and is only downloaded at build time.

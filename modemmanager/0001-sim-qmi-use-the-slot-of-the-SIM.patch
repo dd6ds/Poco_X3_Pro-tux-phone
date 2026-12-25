@@ -1,0 +1,73 @@
+sim-qmi: send PIN operations to the slot the SIM is in
+
+Verify, unblock, change and enable PIN always address QMI_UIM_SESSION_TYPE_CARD_SLOT_1.
+With the SIM in the second slot of a dual SIM phone the PIN never reaches the
+card and unlocking fails with a "QMI protocol error". Use the slot number of the
+SIM object.
+
+Tested on the POCO X3 Pro, whose first SIM tray is slot 2 for the modem.
+---
+--- a/src/mm-sim-qmi.c
++++ b/src/mm-sim-qmi.c
+@@ -1141,6 +1141,25 @@
+     return g_task_propagate_boolean (G_TASK (res), error);
+ }
+ 
++/* PIN operations address the card by slot. The slot number is only set (> 0)
++ * if the modem reports several slots; the SIM may then be in any of them. */
++static QmiUimSessionType
++get_card_slot_session_type (MMSimQmi *self)
++{
++    switch (mm_base_sim_get_slot_number (MM_BASE_SIM (self))) {
++    case 2:
++        return QMI_UIM_SESSION_TYPE_CARD_SLOT_2;
++    case 3:
++        return QMI_UIM_SESSION_TYPE_CARD_SLOT_3;
++    case 4:
++        return QMI_UIM_SESSION_TYPE_CARD_SLOT_4;
++    case 5:
++        return QMI_UIM_SESSION_TYPE_CARD_SLOT_5;
++    default:
++        return QMI_UIM_SESSION_TYPE_CARD_SLOT_1;
++    }
++}
++
+ static void
+ uim_verify_pin_ready (QmiClientUim *client,
+                       GAsyncResult *res,
+@@ -1186,7 +1205,7 @@
+     aid = g_array_new (FALSE, FALSE, sizeof (guint8)); /* empty AID */
+     qmi_message_uim_verify_pin_input_set_session (
+         input,
+-        QMI_UIM_SESSION_TYPE_CARD_SLOT_1,
++        get_card_slot_session_type (self),
+         aid,
+         NULL);
+     g_array_unref (aid);
+@@ -1348,7 +1367,7 @@
+     aid = g_array_new (FALSE, FALSE, sizeof (guint8)); /* empty AID */
+     qmi_message_uim_unblock_pin_input_set_session (
+         input,
+-        QMI_UIM_SESSION_TYPE_CARD_SLOT_1,
++        get_card_slot_session_type (self),
+         aid,
+         NULL);
+     g_array_unref (aid);
+@@ -1518,7 +1537,7 @@
+     aid = g_array_new (FALSE, FALSE, sizeof (guint8)); /* empty AID */
+     qmi_message_uim_change_pin_input_set_session (
+         input,
+-        QMI_UIM_SESSION_TYPE_CARD_SLOT_1,
++        get_card_slot_session_type (self),
+         aid,
+         NULL);
+     g_array_unref (aid);
+@@ -1687,7 +1706,7 @@
+     aid = g_array_new (FALSE, FALSE, sizeof (guint8)); /* empty AID */
+     qmi_message_uim_set_pin_protection_input_set_session (
+         input,
+-        QMI_UIM_SESSION_TYPE_CARD_SLOT_1,
++        get_card_slot_session_type (self),
+         aid,
+         NULL);
+     g_array_unref (aid);

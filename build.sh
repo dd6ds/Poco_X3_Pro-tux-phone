@@ -44,6 +44,11 @@ build_image() {
     fetch "$FIRMWARE_URL" "$fw" "$FIRMWARE_SHA512"
     tar -xzf "$fw" -C "$dev/firmware" --strip-components=3 --wildcards '*/lib/firmware/*'
 
+    log "ModemManager"
+    docker run --rm -v "$TOP:/src" -w /src debian:sid bash scripts/build-modemmanager.sh
+    mkdir -p "$dev/modemmanager"
+    cp "$TOP"/out/modemmanager/{ModemManager,version} "$dev/modemmanager/"
+
     log "Image (this takes a while)"
     (
         cd "$tux"

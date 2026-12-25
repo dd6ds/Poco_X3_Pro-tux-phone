@@ -34,7 +34,7 @@ src=$fw/qcom/sm8150/xiaomi/vayu
 root=$profile/mkosi.extra/usr
 dst=$root/lib/firmware/qcom/sm8150/Xiaomi/vayu   # path used by the device tree
 install -d "$dst" "$root/lib/firmware/novatek" "$root/lib/firmware/ath10k/WCN3990/hw1.0"
-install -m644 "$src"/adsp* "$src"/cdsp* "$src"/modem* "$src"/a640_zap.mbn "$src"/wlanmdsp.mbn "$dst/"
+install -m644 "$src"/adsp* "$src"/cdsp* "$src"/modem* "$src"/a640_zap.mbn "$src"/wlanmdsp.mbn "$src"/ipa_fws.mbn "$dst/"
 install -m644 "$fw"/novatek/j20s_novatek_ts* "$root/lib/firmware/novatek/"
 # linux-firmware's ath10k firmware crashes on this phone, use the vendor one.
 install -m644 "$fw"/ath10k/WCN3990/hw1.0/{board-2,firmware-5}.bin \
@@ -42,6 +42,17 @@ install -m644 "$fw"/ath10k/WCN3990/hw1.0/{board-2,firmware-5}.bin \
 install -Dm644 "$here/ucm/HiFi.conf" "$root/share/alsa/ucm2/Xiaomi/vayu/HiFi.conf"
 install -Dm644 "$here/ucm/vayu.conf" "$root/share/alsa/ucm2/conf.d/sm8150/Xiaomi POCO X3 Pro.conf"
 install -Dm644 "$here/60-vayu-audio.conf" "$root/share/wireplumber/wireplumber.conf.d/60-vayu-audio.conf"
+# Call audio: own service instead of q6voiced, which does not set up the mixer.
+install -Dm755 "$here/vayu-call-audio" "$root/libexec/vayu-call-audio"
+install -Dm644 "$here/vayu-call-audio.service" "$root/lib/systemd/user/vayu-call-audio.service"
+install -d "$root/lib/systemd/user/default.target.wants" "$root/lib/systemd/system/q6voiced.service.d"
+ln -s ../vayu-call-audio.service "$root/lib/systemd/user/default.target.wants/vayu-call-audio.service"
+printf '[Unit]\nConditionFirmware=!device-tree-compatible(qcom,sm8150)\n' \
+    >"$root/lib/systemd/system/q6voiced.service.d/sm8150.conf"
+# ModemManager that sends the PIN to the right SIM slot, see modemmanager/
+install -Dm755 "$here/modemmanager/ModemManager" "$root/libexec/vayu-modemmanager/ModemManager"
+install -Dm644 "$here/modemmanager/version" "$root/libexec/vayu-modemmanager/version"
+install -Dm755 "$here/modemmanager.chroot" "$profile/mkosi.postinst.d/050-vayu-modemmanager.chroot"
 # rmtfs uses the modem partitions, not a directory.
 install -d "$root/lib/systemd/system/rmtfs-dir.service.d"
 printf '[Unit]\nConditionFirmware=!device-tree-compatible(qcom,sm8150)\n' \

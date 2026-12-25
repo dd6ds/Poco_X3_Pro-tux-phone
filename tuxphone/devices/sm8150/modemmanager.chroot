@@ -1,0 +1,18 @@
+#!/bin/sh
+# Use our ModemManager daemon, but only with the plugins of the same version.
+# Otherwise keep the Debian one: everything works, except that the PIN of a SIM
+# in the second slot has to be sent with qmicli.
+set -eu
+dir=/usr/libexec/vayu-modemmanager
+want=$(cat $dir/version)
+have=$(dpkg-query -W -f '${Version}' modemmanager)
+case "$have" in
+"$want"-*)
+    $dir/ModemManager --version | head -1
+    mkdir -p /usr/lib/systemd/system/ModemManager.service.d
+    printf '[Service]\nExecStart=\nExecStart=%s/ModemManager\n' "$dir" \
+        >/usr/lib/systemd/system/ModemManager.service.d/vayu.conf ;;
+*)
+    echo "WARNING: ModemManager $have in the image, patched daemon is $want. Not using it."
+    rm -r $dir ;;
+esac

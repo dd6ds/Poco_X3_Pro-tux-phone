@@ -1,0 +1,22 @@
+dt-bindings: sound: add the IDs of the q6voice front ends
+
+From "Surface Duo in-call audio" of Macieqowski/Linux-duo (GPL-2.0), without
+the changes for that phone.
+---
+diff --git a/include/dt-bindings/sound/qcom,q6voice.h b/include/dt-bindings/sound/qcom,q6voice.h
+new file mode 100644
+index 000000000..3c6552bd2
+--- /dev/null
++++ b/include/dt-bindings/sound/qcom,q6voice.h
+@@ -0,0 +1,8 @@
++/* SPDX-License-Identifier: GPL-2.0 OR MIT */
++#ifndef __DT_BINDINGS_Q6_VOICE_H__
++#define __DT_BINDINGS_Q6_VOICE_H__
++
++#define CS_VOICE	0
++#define VOICEMMODE1	1
++
++#endif /* __DT_BINDINGS_Q6_VOICE_H__ */
+-- 
+2.43.0
+

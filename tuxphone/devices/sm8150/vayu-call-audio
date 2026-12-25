@@ -1,0 +1,205 @@
+#!/usr/bin/python3
+"""Call audio for the POCO X3 Pro (vayu).
+
+The audio DSP connects the modem with microphone and speaker as long as the
+VoiceMMode1 PCM (q6voice) is open and started in both directions. No samples go
+through Linux. ModemManager does not handle call audio, so this service follows
+its calls and sets up the path:
+
+  handset       top speaker ("Left" amplifier), the bottom one is silent
+  speakerphone  both, with the speaker button of Plasma Dialer
+  headphones    when something is plugged into the jack
+
+Microphone: bottom one (ADC1 -> DEC8 -> SLIM TX8). Runs in the user session.
+"""
+import ctypes as C
+import re
+import selectors
+import signal
+import subprocess
+import sys
+
+alsa = C.CDLL("libasound.so.2")
+alsa.snd_strerror.restype = C.c_char_p
+CARD = b"hw:0"
+CAPTURE, PLAYBACK = 1, 0
+DIALER = "org.kde.telephony.DialerUtils"
+DIALER_PATH = "/org/kde/telephony/DialerUtils/tel/mm"
+MIC_GAIN = 94               # 84 = 0 dB
+AMP_MEDIA, AMP_HANDSET = 16, 8
+VOLUME_FULL = 110           # 0 dB, 0 is silent
+
+
+def log(*args):
+    print(*args, flush=True)
+
+
+def run(*cmd):
+    try:
+        return subprocess.run(cmd, capture_output=True, text=True, timeout=10).stdout
+    except (OSError, subprocess.TimeoutExpired) as e:
+        log(cmd[0], "failed:", e)
+        return ""
+
+
+def cset(name, value):
+    ctl, elem = C.c_void_p(), C.c_void_p()
+    r = alsa.snd_ctl_open(C.byref(ctl), CARD, 0)
+    if r >= 0:
+        alsa.snd_ctl_elem_value_malloc(C.byref(elem))
+        alsa.snd_ctl_elem_value_set_interface(elem, 2)
+        alsa.snd_ctl_elem_value_set_name(elem, name.encode())
+        alsa.snd_ctl_elem_value_set_integer(elem, 0, C.c_long(value))
+        r = alsa.snd_ctl_elem_write(ctl, elem)
+        alsa.snd_ctl_elem_value_free(elem)
+        alsa.snd_ctl_close(ctl)
+    if r < 0:
+        log(f"{name}={value}:", alsa.snd_strerror(r).decode())
+
+
+def voice_pcm():
+    with open("/proc/asound/pcm") as f:
+        for line in f:
+            if "VoiceMMode1" in line:
+                return b"hw:%d,%d" % (int(line[:2]), int(line[3:5]))
+
+
+def open_pcm(name, stream):
+    """Open and start. The SLIMbus link to the codec only runs once the stream
+    is started. The buffer stays empty, so it must never stop on an underrun."""
+    pcm, sw, boundary = C.c_void_p(), C.c_void_p(), C.c_ulong()
+    r = alsa.snd_pcm_open(C.byref(pcm), name, stream, 0)
+    if r < 0:
+        return r, None
+    # S16_LE, interleaved, mono, 8 kHz: the only format the driver has
+    r = alsa.snd_pcm_set_params(pcm, 2, 3, 1, 8000, 0, 400000)
+    if r >= 0:
+        alsa.snd_pcm_sw_params_malloc(C.byref(sw))
+        alsa.snd_pcm_sw_params_current(pcm, sw)
+        alsa.snd_pcm_sw_params_get_boundary(sw, C.byref(boundary))
+        alsa.snd_pcm_sw_params_set_stop_threshold(pcm, sw, boundary)
+        r = alsa.snd_pcm_sw_params(pcm, sw)
+        alsa.snd_pcm_sw_params_free(sw)
+    if r < 0:
+        alsa.snd_pcm_close(pcm)
+        return r, None
+    return 0, pcm
+
+
+class CallAudio:
+    def __init__(self):
+        self.pcms, self.headphones, self.speaker = [], False, False
+        self.speakers(False)
+
+    def speakers(self, handset):
+        cset("Right Digital Volume Control", 0 if handset else VOLUME_FULL)
+        cset("Left Amp Gain Volume", AMP_HANDSET if handset else AMP_MEDIA)
+
+    def set_speaker(self, on):
+        self.speaker = on
+        if self.pcms:
+            log("speakerphone" if on else "handset")
+            self.speakers(not on and not self.headphones)
+
+    def set_mute(self, on):
+        if self.pcms:
+            log("microphone", "off" if on else "on")
+        cset("DEC8 Volume", 0 if on and self.pcms else MIC_GAIN)
+
+    def start(self):
+        name = voice_pcm()
+        if self.pcms or not name:
+            return
+        self.headphones = "Headphones" in run("pactl", "get-default-sink")
+        cset("QUAT_MI2S_RX Voice Mixer VoiceMMode1", not self.headphones)
+        cset("SLIMBUS_0_RX Voice Mixer VoiceMMode1", self.headphones)
+        cset("VoiceMMode1 Capture Mixer SLIMBUS_0_TX", 1)
+        # NONE. The default (SM_ECNS) is silent without calibration data.
+        cset("VoiceMMode1 TX Topology", 0x10F70)
+        # The call takes the first of the two channels, that is the one which
+        # was switched on first. With a single channel the DSP gets silence.
+        cset("AIF1_CAP Mixer SLIM TX7", 0)
+        cset("AIF1_CAP Mixer SLIM TX8", 1)
+        cset("AIF1_CAP Mixer SLIM TX7", 1)
+        self.speakers(not self.speaker and not self.headphones)
+        for stream in (CAPTURE, PLAYBACK):
+            r, pcm = open_pcm(name, stream)
+            if r < 0:
+                log("VoiceMMode1:", alsa.snd_strerror(r).decode())
+                self.stop()
+                return
+            self.pcms.append(pcm)
+        for pcm in self.pcms:
+            r = alsa.snd_pcm_start(pcm)
+            if r < 0:
+                log("VoiceMMode1 start:", alsa.snd_strerror(r).decode())
+        log("call audio on:", "headphones" if self.headphones else
+            "speakerphone" if self.speaker else "handset")
+
+    def stop(self):
+        if self.pcms:
+            log("call audio off")
+        for pcm in self.pcms:
+            alsa.snd_pcm_close(pcm)
+        self.pcms = []
+        self.speakers(False)
+        self.set_mute(False)
+
+
+def calls():
+    out = run("mmcli", "-m", "any", "--voice-list-calls")
+    return re.findall(r"/Call/\d+ .*\(([a-z-]+)\)", out)
+
+
+def monitor(bus, dest):
+    return subprocess.Popen(["gdbus", "monitor", bus, "--dest", dest], stdout=subprocess.PIPE,
+                            stderr=subprocess.DEVNULL, bufsize=0)
+
+
+def main():
+    audio = CallAudio()
+    procs = [monitor("--system", "org.freedesktop.ModemManager1"), monitor("--session", DIALER)]
+
+    def quit_(*_):
+        audio.stop()
+        for p in procs:
+            p.terminate()
+        sys.exit(0)
+
+    signal.signal(signal.SIGTERM, quit_)
+    signal.signal(signal.SIGINT, quit_)
+    sel = selectors.DefaultSelector()
+    for p in procs:
+        sel.register(p.stdout, selectors.EVENT_READ)
+    log("ready,", (voice_pcm() or b"no VoiceMMode1").decode())
+    changed = True
+    while True:
+        if changed:
+            states = calls()
+            # ringing-out: the network sends the ringback tone
+            if any(s in ("ringing-out", "active", "held") for s in states):
+                audio.start()
+            elif audio.pcms:
+                audio.stop()
+                for method in ("setSpeakerMode", "setMute"):
+                    run("busctl", "--user", "call", DIALER, DIALER_PATH, DIALER, method, "b", "false")
+                audio.speaker = False
+        # The signals can come before mmcli shows the new state: look again.
+        changed = False
+        for key, _ in sel.select(None if not audio.pcms else 5) or [(None, None)]:
+            if key is None:
+                changed = True
+                continue
+            data = key.fileobj.read(65536)
+            if not data:
+                sys.exit("gdbus monitor ended")     # systemd starts us again
+            for line in data.decode(errors="replace").splitlines():
+                if "/Call/" in line or "Modem.Voice" in line:
+                    changed = True
+                elif "speakerModeChanged" in line:
+                    audio.set_speaker("true" in line)
+                elif "muteChanged" in line:
+                    audio.set_mute("true" in line)
+
+
+main()

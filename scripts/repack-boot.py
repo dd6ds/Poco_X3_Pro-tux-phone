@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Repack a boot image of an existing build with a small initrd.
 
-    repack-boot.py [--keep-dtbo] [--dtb NEW.dtb] BOOT.img OUT.img
+    repack-boot.py [--keep-dtbo] [--dtb NEW.dtb] [--append ARGS] BOOT.img OUT.img
 
 --keep-dtbo: only for "fastboot boot", to test while Android is still installed.
 ABL applies Android's dtbo overlay to our device tree. The labels it refers to
@@ -84,6 +84,7 @@ def main():
     p = argparse.ArgumentParser()
     p.add_argument("--keep-dtbo", action="store_true")
     p.add_argument("--dtb", type=Path, help="use this device tree instead")
+    p.add_argument("--append", help="add this to the kernel command line")
     p.add_argument("input", type=Path)
     p.add_argument("output", type=Path)
     a = p.parse_args()
@@ -110,6 +111,11 @@ def main():
     header = bytearray(data[:page])
     struct.pack_into("<I", header, 8, len(kernel))
     struct.pack_into("<I", header, 16, len(ramdisk))
+    if a.append:
+        line = bytes(header[64:576]).split(b"\0")[0] + b" " + a.append.encode()
+        if len(line) > 511:
+            raise SystemExit(f"Kernel command line too long: {len(line)} > 511")
+        header[64:576] = line.ljust(512, b"\0")
     header[576:608] = sha.digest().ljust(32, b"\0")
     out = b"".join(b + bytes(-len(b) % page) for b in (bytes(header), kernel, ramdisk))
     a.output.write_bytes(out)
