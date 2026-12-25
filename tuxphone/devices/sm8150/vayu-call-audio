@@ -18,6 +18,7 @@ import selectors
 import signal
 import subprocess
 import sys
+import time
 
 alsa = C.CDLL("libasound.so.2")
 alsa.snd_strerror.restype = C.c_char_p
@@ -106,6 +107,12 @@ class CallAudio:
             log("microphone", "off" if on else "on")
         cset("DEC8 Volume", 0 if on and self.pcms else MIC_GAIN)
 
+    def unmute_source(self):
+        # KDE's telephony service calls MuteMic of callaudiod when it starts.
+        # That can leave the microphone muted for all apps, and WirePlumber
+        # stores it. Calls do not need it, see set_mute().
+        run("pactl", "set-source-mute", "@DEFAULT_SOURCE@", "0")
+
     def start(self):
         name = voice_pcm()
         if self.pcms or not name:
@@ -173,6 +180,7 @@ def main():
         sel.register(p.stdout, selectors.EVENT_READ)
     log("ready,", (voice_pcm() or b"no VoiceMMode1").decode())
     changed = True
+    unmute_at = None
     while True:
         if changed:
             states = calls()
@@ -184,9 +192,15 @@ def main():
                 for method in ("setSpeakerMode", "setMute"):
                     run("busctl", "--user", "call", DIALER, DIALER_PATH, DIALER, method, "b", "false")
                 audio.speaker = False
+                unmute_at = time.monotonic() + 3
         # The signals can come before mmcli shows the new state: look again.
         changed = False
-        for key, _ in sel.select(None if not audio.pcms else 5) or [(None, None)]:
+        timeout = 5 if audio.pcms or unmute_at else None
+        if unmute_at and time.monotonic() >= unmute_at:
+            unmute_at = None
+            if not audio.pcms:
+                audio.unmute_source()
+        for key, _ in sel.select(timeout) or [(None, None)]:
             if key is None:
                 changed = True
                 continue
@@ -194,7 +208,9 @@ def main():
             if not data:
                 sys.exit("gdbus monitor ended")     # systemd starts us again
             for line in data.decode(errors="replace").splitlines():
-                if "/Call/" in line or "Modem.Voice" in line:
+                if "is owned by" in line:       # the telephony service has started
+                    unmute_at = time.monotonic() + 8
+                elif "/Call/" in line or "Modem.Voice" in line:
                     changed = True
                 elif "speakerModeChanged" in line:
                     audio.set_speaker("true" in line)

@@ -1,0 +1,81 @@
+ASoC: qcom: q6asm-dai: recover after an xrun
+
+After an xrun the stream is STOPPED, but still open on the DSP. prepare()
+opened it again without closing it, failed and freed the audio client. Then
+every further prepare failed: "private data null or audio client freed".
+Recordings broke off and stayed dead until the PCM was closed.
+
+From the Surface Duo series of https://github.com/Macieqowski/Linux-duo
+(0033 by Bryson, and the q6asm part of 0054).
+---
+--- a/sound/soc/qcom/qdsp6/q6asm-dai.c
++++ b/sound/soc/qcom/qdsp6/q6asm-dai.c
+@@ -224,15 +224,19 @@
+ 	}
+ 
+ 	prtd->pcm_count = snd_pcm_lib_period_bytes(substream);
+-	/* rate and channels are sent to audio driver */
+-	if (prtd->state == Q6ASM_STREAM_RUNNING) {
+-		/* clear the previous setup if any  */
++	/*
++	 * Clear the previous setup if any. After an xrun the state is STOPPED,
++	 * but the stream is still open on the DSP: only an EOS was sent.
++	 * Opening it again without the close fails.
++	 */
++	if (prtd->state == Q6ASM_STREAM_RUNNING ||
++	    prtd->state == Q6ASM_STREAM_STOPPED) {
+ 		q6asm_cmd(prtd->audio_client, prtd->stream_id, CMD_CLOSE);
+ 		q6asm_unmap_memory_regions(substream->stream,
+ 					   prtd->audio_client);
+ 		q6routing_stream_close(soc_prtd->dai_link->id,
+ 					 substream->stream);
+-		prtd->state = Q6ASM_STREAM_STOPPED;
++		prtd->state = Q6ASM_STREAM_IDLE;
+ 	}
+ 
+ 	ret = q6asm_map_memory_regions(substream->stream, prtd->audio_client,
+@@ -257,7 +261,8 @@
+ 	}
+ 
+ 	if (ret < 0) {
+-		dev_err(dev, "%s: q6asm_open_write failed\n", __func__);
++		dev_err(dev, "%s: q6asm_open_%s failed\n", __func__,
++			substream->stream == SNDRV_PCM_STREAM_PLAYBACK ? "write" : "read");
+ 		goto open_err;
+ 	}
+ 
+@@ -286,19 +291,27 @@
+ 			q6asm_read(prtd->audio_client, prtd->stream_id);
+ 
+ 	}
+-	if (ret < 0)
+-		dev_info(dev, "%s: CMD Format block failed\n", __func__);
+-	else
+-		prtd->state = Q6ASM_STREAM_RUNNING;
++	if (ret < 0) {
++		dev_err(dev, "%s: CMD Format block failed\n", __func__);
++		goto format_err;
++	}
+ 
+-	return ret;
++	prtd->state = Q6ASM_STREAM_RUNNING;
++
++	return 0;
+ 
++	/*
++	 * Undo exactly what this prepare set up, so a later prepare can start again: the DSP stream must not stay
++	 * open (the next open of the session would fail with ADSP_EALREADY), and the audio client stays - it belongs
++	 * to the open PCM and is freed in close(). Freeing it here left every later prepare failing with "audio
++	 * client freed" until the PCM was closed, and the leaked DSP session kept failing after reopening.
++	 */
++format_err:
++	q6routing_stream_close(soc_prtd->dai_link->id, substream->stream);
+ routing_err:
+ 	q6asm_cmd(prtd->audio_client, prtd->stream_id,  CMD_CLOSE);
+ open_err:
+ 	q6asm_unmap_memory_regions(substream->stream, prtd->audio_client);
+-	q6asm_audio_client_free(prtd->audio_client);
+-	prtd->audio_client = NULL;
+ 
+ 	return ret;
+ }
