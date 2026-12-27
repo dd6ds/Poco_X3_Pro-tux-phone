@@ -41,6 +41,8 @@ install -m644 "$fw"/ath10k/WCN3990/hw1.0/{board-2,firmware-5}.bin \
     "$root/lib/firmware/ath10k/WCN3990/hw1.0/"
 install -Dm644 "$here/ucm/HiFi.conf" "$root/share/alsa/ucm2/Xiaomi/vayu/HiFi.conf"
 install -Dm644 "$here/ucm/vayu.conf" "$root/share/alsa/ucm2/conf.d/sm8150/Xiaomi POCO X3 Pro.conf"
+# With UEFI (U-Boot) the kernel names the sound card after the SMBIOS data.
+install -Dm644 "$here/ucm/vayu.conf" "$root/share/alsa/ucm2/conf.d/sm8150/xiaomi-XiaomiPOCOX3Pro.conf"
 install -Dm644 "$here/60-vayu-audio.conf" "$root/share/wireplumber/wireplumber.conf.d/60-vayu-audio.conf"
 # Cameras: tuning files, camera app with video fixes and 720p as its default
 install -d "$root/share/libcamera/ipa/softisp"
