@@ -1,0 +1,20 @@
+Subject: fs: fat: keep the case of the new name when renaming
+
+fat_rename() stores the new name in lower case. systemd-boot renames the unified
+kernel image for every boot attempt that it counts. systemd-sysupdate looks for
+the file with the original case later and does not find it any more.
+
+diff --git a/fs/fat/fat_write.c b/fs/fat/fat_write.c
+index c98b530f7..4b232a9e8 100644
+--- a/fs/fat/fat_write.c
++++ b/fs/fat/fat_write.c
+@@ -2122,7 +2122,8 @@ int fat_rename(const char *old_path, const char *new_path)
+ 		if (ret)
+ 			goto exit;
+ 
+-		ret = create_link(new_itr, l_new_basename, old_clust,
++		/* lookups ignore the case, but keep it in the new name */
++		ret = create_link(new_itr, new_basename, old_clust,
+ 				  old_itr->dent->size,
+ 				  old_itr->dent->attr | ATTR_ARCH);
+ 		if (ret)

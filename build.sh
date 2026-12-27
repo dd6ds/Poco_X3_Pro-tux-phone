@@ -64,12 +64,21 @@ build_image() {
     mkdir -p "$dev/plasma-camera"
     cp "$TOP"/out/plasma-camera/{plasma-camera,version} "$dev/plasma-camera/"
 
+    # With the public key the image looks for signed updates, see ota/
+    local feed=()
+    if [ -s ota/public.gpg ]; then
+        . ota/config.sh
+        cp ota/public.gpg "$dev/public.gpg"
+        feed=(-e "TUXPHONE_FEED=$OTA_FEED" -e TUXPHONE_KEYRING=devices/sm8150/public.gpg)
+        log "Update channel $OTA_FEED"
+    fi
+
     log "Image (this takes a while)"
     (
         cd "$tux"
         bash ci/load-builder.sh
         docker run --pull=never --rm -v "$tux:/src" -w /src tuxphone-builder:forky bash ci/sysupdated
-        docker run --pull=never --rm --privileged -v "$tux:/src" -w /src tuxphone-builder:forky bash -euc '
+        docker run --pull=never --rm --privileged "${feed[@]}" -v "$tux:/src" -w /src tuxphone-builder:forky bash -euc '
             export DEBIAN_FRONTEND=noninteractive
             apt-get update
             apt-get install -y git curl ca-certificates python3-cairosvg imagemagick gnupg gpgv openssl \
@@ -81,10 +90,10 @@ build_image() {
             chmod -R a+rX out'
     )
     mkdir -p "$TOP/out/images"
-    # The split /usr images are only useful for updates, there is no feed yet.
-    cp "$tux"/out/sm8150/{upstream.txt,u-boot-vayu-*.img,Tuxphone_*.img.xz,Tuxphone_*.efi.xz} "$TOP/out/images/"
+    # *.img.xz is for flashing, *.usr*.xz and *.efi.xz are for updates.
+    cp "$tux"/out/sm8150/* "$TOP/out/images/"
     cp "$TOP/flash.sh" "$TOP/out/images/"
-    (cd "$TOP/out/images" && grep -v '\.usr' "$tux/out/sm8150/SHA256SUMS" > SHA256SUMS && sha256sum -c SHA256SUMS)
+    (cd "$TOP/out/images" && sha256sum -c SHA256SUMS)
     ls -lh "$TOP/out/images"
 }
 

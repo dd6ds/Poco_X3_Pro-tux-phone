@@ -16,7 +16,7 @@ KDE Plasma Mobile) to the **Xiaomi POCO X3 Pro** (`vayu` / `bhima`, Snapdragon 8
 | Kernel | BengalOS packages | `v7.0.0-sm8150` (postmarketOS/Nura tree) + patches |
 | Firmware | extracted from Android partitions | `firmware-xiaomi-vayu`, part of the image |
 | `/usr` | EROFS + dm-verity, signature checked | the same |
-| Updates | signed OTA, A/B, rollback | **none**, flash a new build (erases data) |
+| Updates | signed OTA, A/B, rollback | the same, own channel and own key (see [Updates](#updates)) |
 
 The stock bootloader starts U-Boot from the `boot` partition. U-Boot finds the system image in `userdata` and
 starts systemd-boot from there. The kernel (UKI) contains the device trees of both displays and takes the one
@@ -40,6 +40,28 @@ The kernel is cached and only rebuilt when `kernel/`, `scripts/` or `versions.en
 ```
 
 Needs Docker and about 40 GB of free disk space.
+
+## Updates
+
+There are two slots for the system. An update goes into the free one, the data stays. If the new version fails to
+start three times, the phone takes the old one again. It checks every update with the key `ota/public.gpg` in the
+image. The private key is **only on your own computer**, GitHub cannot sign anything.
+
+```bash
+ota/setup-key.sh     # once: create the key, copy the backup to a USB stick
+git add ota/public.gpg && git commit -m "Key for updates" && git push
+```
+
+Build after that. Builds without `ota/public.gpg` do not look for updates. Release a tested build:
+
+```bash
+ota/sign.sh 9        # sign the build vayu-9
+git push             # the workflow "Publish update" publishes it
+```
+
+Install it on the phone with the app "Tuxphone Update" or with `updatectl update` in a terminal, then restart.
+Without the private key there are no more updates, only flashing again. In a fork change `OTA_REPO` in
+`ota/config.sh` first.
 
 ## Flash
 
@@ -72,7 +94,7 @@ Tested on one phone (Tianma panel) on 25 December 2026:
 | Works | Partly | Does not work |
 |---|---|---|
 | boot, display, touch, SD card | microphone: bottom mic, left channel only | front, macro and depth camera |
-| Wi-Fi | | update app (there is no feed for this device) |
+| Wi-Fi | | |
 | speakers, headphone jack | video in the browser: drawn by the CPU, uses more battery | |
 | flashlight, Bluetooth audio | main and ultra wide camera: photos and video, colours not calibrated | |
 | lock screen | calls: no echo cancellation, no volume keys, not over Bluetooth, screen stays on at the ear | |
@@ -135,6 +157,7 @@ has a patched one (`plasma-camera/`), if Debian still has the same version. 720p
 | `modemmanager/` | patch for the SIM slot |
 | `plasma-camera/` | patches for video recording and autofocus |
 | `uboot/` | patch for U-Boot, packing it as an Android boot image |
+| `ota/` | create the key, sign and publish updates |
 | `tuxphone/0001-add-sm8150-vayu.patch` | changes to Tuxphone's scripts |
 | `tuxphone/devices/sm8150/` | device profile, call audio |
 

@@ -16,7 +16,7 @@ Debian Sid mit KDE Plasma Mobile) auf das **Xiaomi POCO X3 Pro** (`vayu` / `bhim
 | Kernel | BengalOS-Pakete | `v7.0.0-sm8150` (postmarketOS/Nura) + Patches |
 | Firmware | wird aus den Android-Partitionen geholt | `firmware-xiaomi-vayu`, im Image enthalten |
 | `/usr` | EROFS + dm-verity, Signatur geprüft | genauso |
-| Updates | signiertes OTA, A/B, Rollback | **keine**, neuen Build flashen (löscht Daten) |
+| Updates | signiertes OTA, A/B, Rollback | genauso, eigener Kanal und eigener Schlüssel (siehe [Updates](#updates)) |
 
 Der Original-Bootloader startet U-Boot aus der `boot`-Partition. U-Boot findet das Systemabbild in `userdata`
 und startet dort systemd-boot. Der Kernel (UKI) enthält die Device-Trees beider Displays und nimmt den, mit dem
@@ -40,6 +40,28 @@ Der Kernel wird zwischengespeichert und nur neu gebaut, wenn sich `kernel/`, `sc
 ```
 
 Braucht Docker und etwa 40 GB freien Speicherplatz.
+
+## Updates
+
+Es gibt zwei Bereiche für das System. Ein Update kommt in den freien, die Daten bleiben. Startet die neue Version
+dreimal nicht, nimmt das Telefon wieder die alte. Es prüft jedes Update mit dem Schlüssel `ota/public.gpg` aus
+dem Image. Der private Schlüssel liegt **nur auf dem eigenen Rechner**, GitHub kann nichts unterschreiben.
+
+```bash
+ota/setup-key.sh     # einmal: Schlüssel anlegen, Sicherung auf einen USB-Stick kopieren
+git add ota/public.gpg && git commit -m "Key for updates" && git push
+```
+
+Danach bauen. Builds ohne `ota/public.gpg` suchen keine Updates. Einen getesteten Build freigeben:
+
+```bash
+ota/sign.sh 9        # Build vayu-9 unterschreiben
+git push             # der Workflow "Publish update" veröffentlicht ihn
+```
+
+Auf dem Telefon in der App „Tuxphone Update" installieren oder im Terminal mit `updatectl update`, dann neu starten.
+Ohne den privaten Schlüssel sind keine Updates mehr möglich, nur noch neu flashen. In einem Fork zuerst `OTA_REPO` in
+`ota/config.sh` ändern.
 
 ## Flashen
 
@@ -72,7 +94,7 @@ Getestet auf einem Telefon (Tianma-Panel) am 25. Dezember 2026:
 | Geht | Teilweise | Geht nicht |
 |---|---|---|
 | Start, Display, Touch, SD-Karte | Mikrofon: unteres Mikrofon, nur linker Kanal | Front-, Makro- und Tiefenkamera |
-| WLAN | | Update-App (kein Server für dieses Gerät) |
+| WLAN | | |
 | Lautsprecher, Klinkenbuchse | Videos im Browser: zeichnet der Prozessor, braucht mehr Akku | |
 | Taschenlampe, Bluetooth-Audio | Haupt- und Ultraweitwinkel-Kamera: Fotos und Video, Farben nicht abgestimmt | |
 | Sperrbildschirm | Anrufe: keine Echo-Unterdrückung, keine Lautstärketasten, nicht über Bluetooth, Bildschirm bleibt am Ohr an | |
@@ -136,6 +158,7 @@ sind 720p.
 | `modemmanager/` | Patch für den SIM-Steckplatz |
 | `plasma-camera/` | Patches für Videoaufnahmen und Autofokus |
 | `uboot/` | Patch für U-Boot, Verpackung als Android-Boot-Image |
+| `ota/` | Schlüssel anlegen, Updates unterschreiben und veröffentlichen |
 | `tuxphone/0001-add-sm8150-vayu.patch` | Änderungen an Tuxphones Skripten |
 | `tuxphone/devices/sm8150/` | Geräteprofil, Gesprächston |
 

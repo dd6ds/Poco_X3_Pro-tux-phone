@@ -1,5 +1,5 @@
 diff --git a/build.sh b/build.sh
-index a286b62..b6299b2 100755
+index a286b62..cfa706a 100755
 --- a/build.sh
 +++ b/build.sh
 @@ -7,7 +7,7 @@ if [[ -n ${TUXPHONE_RELEASE_KEYS:-} ]]; then
@@ -11,7 +11,18 @@ index a286b62..b6299b2 100755
  test "$(uname -m)" = aarch64
  ./prepare.sh "$soc"
  ./tools/build-update-app.sh
-@@ -82,7 +82,10 @@ done
+@@ -16,6 +16,10 @@ if [[ -n ${TUXPHONE_RELEASE_KEYS:-} ]]; then
+   mkdir work/base/preview
+   install -m600 "$TUXPHONE_RELEASE_KEYS/mkosi.key" work/base/preview/
+   install -m644 "$TUXPHONE_RELEASE_KEYS/mkosi.crt" work/base/preview/
++elif [[ -n ${TUXPHONE_FEED:-} ]]; then
++  # Update feed without private keys: its list of checksums is signed elsewhere.
++  export TUXPHONE_KEYRING=$(realpath "${TUXPHONE_KEYRING:?}")
++  ./channel.sh
+ fi
+ mkdir -p out
+ mkdir "out/$soc"
+@@ -82,7 +86,10 @@ done
  cd "$out"
  version_stem=Tuxphone_$version
  time xz -T0 -t ./*.xz
@@ -33,10 +44,10 @@ index 1d450b8..43b0535 100644
  sc7280	shift,otter	SHIFTphone 8
 +sm8150	xiaomi,vayu	Xiaomi POCO X3 Pro
 diff --git a/mobile/install.chroot b/mobile/install.chroot
-index 54cbbcc..ba2226f 100755
+index fcc2118..adcf294 100755
 --- a/mobile/install.chroot
 +++ b/mobile/install.chroot
-@@ -88,7 +88,7 @@ systemd-analyze verify --man=no systemd-sysupdated.service tuxphone-ota-sleep-gu
+@@ -97,7 +97,7 @@ systemd-analyze verify --man=no systemd-sysupdated.service tuxphone-ota-sleep-gu
  # On immutable /usr, the D-Bus launch helper's build-time group can differ
  # from the runtime messagebus GID. Delegate just this KDE helper to systemd.
  # Exercise the same activation path in the disposable VM.
@@ -46,7 +57,7 @@ index 54cbbcc..ba2226f 100755
      service=/usr/share/dbus-1/system-services/$name.service
      helper=/usr/lib/kf6/kauth/libexec/flashlighthelper
 diff --git a/prepare.sh b/prepare.sh
-index aba870a..7a134ce 100755
+index b3bb494..e9c0949 100755
 --- a/prepare.sh
 +++ b/prepare.sh
 @@ -9,7 +9,7 @@ project=$PWD
@@ -68,7 +79,7 @@ index aba870a..7a134ce 100755
  while IFS=$'\t' read -r soc id name; do
    test -f "mkosi.conf.d/mkosi.profiles/device-$soc/mkosi.conf"
    grep -Fq "($id)" "docs/devices/$soc.md"
-@@ -452,3 +455,6 @@ JOURNAL
+@@ -460,3 +463,6 @@ JOURNAL
  fi
  mkdir -p "$lib/systemd/system-preset"
  printf 'enable greetd.service\nenable systemd-homed.service\ndisable ssh.service\ndisable ssh.socket\n' > "$lib/systemd/system-preset/01-tuxphone.preset"
