@@ -1,0 +1,25 @@
+name: Publish update
+
+# Runs when ota/sign.sh has released a build. There is no signing key here.
+on:
+  push:
+    branches: [main]
+    paths: ['ota/feed/**']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: ota
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v6
+      - run: bash ota/publish.sh
+        env:
+          GH_TOKEN: ${{ github.token }}
