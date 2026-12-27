@@ -15,6 +15,8 @@ cd "$(dirname "$0")"
 step=${1:-all}
 case "$step" in all|kernel|uboot|image) ;; *) sed -n '2,11p' "$0"; exit 2 ;; esac
 command -v docker >/dev/null || die "docker is required"
+# Create it here: the containers run as root and it would belong to them.
+mkdir -p "$DL"
 
 if { [ "$step" = all ] || [ "$step" = image ]; } && [ "$(uname -m)" != aarch64 ]; then
     die "The image can only be built on arm64 (GitHub Actions does that, see README). Here you can run: ./build.sh kernel, ./build.sh uboot"
