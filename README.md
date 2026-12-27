@@ -71,12 +71,13 @@ Tested on one phone (Tianma panel) on 25 December 2026:
 |---|---|---|
 | boot, display, touch, SD card | microphone: bottom mic, left channel only | front, macro and depth camera |
 | Wi-Fi | | update app (there is no feed for this device) |
-| speakers, headphone jack | video in the browser: the GPU can hang | |
+| speakers, headphone jack | video in the browser: drawn by the CPU, uses more battery | |
 | flashlight, Bluetooth audio | main and ultra wide camera: photos and video, colours not calibrated | |
 | lock screen | calls: no echo cancellation, no volume keys, not over Bluetooth, screen stays on at the ear | |
 | SMS, mobile data (LTE), calls | | |
 
 Shell and lock screen used to freeze because of GPU hangs. `FD_MESA_DEBUG=sysmem` avoids that.
+It is not enough for video in the browser, so Qt WebEngine runs with `--disable-gpu`.
 
 > ⚠️ **Do not rely on this phone for emergency calls.** They are not tested.
 

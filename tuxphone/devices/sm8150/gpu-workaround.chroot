@@ -5,3 +5,8 @@
 # through 99-environment.conf, by the systemd user manager.
 set -eu
 grep -qs '^FD_MESA_DEBUG=' /etc/environment || echo FD_MESA_DEBUG=sysmem >> /etc/environment
+
+# Video in the browser still makes the GPU write to unmapped memory. The driver
+# resets it and the page is garbled. Let Qt WebEngine render on the CPU.
+grep -qs '^QTWEBENGINE_CHROMIUM_FLAGS=' /etc/environment ||
+    echo QTWEBENGINE_CHROMIUM_FLAGS=--disable-gpu >> /etc/environment

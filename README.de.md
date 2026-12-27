@@ -71,12 +71,13 @@ Getestet auf einem Telefon (Tianma-Panel) am 25. Dezember 2026:
 |---|---|---|
 | Start, Display, Touch, SD-Karte | Mikrofon: unteres Mikrofon, nur linker Kanal | Front-, Makro- und Tiefenkamera |
 | WLAN | | Update-App (kein Server für dieses Gerät) |
-| Lautsprecher, Klinkenbuchse | Videos im Browser: die GPU kann sich aufhängen | |
+| Lautsprecher, Klinkenbuchse | Videos im Browser: zeichnet der Prozessor, braucht mehr Akku | |
 | Taschenlampe, Bluetooth-Audio | Haupt- und Ultraweitwinkel-Kamera: Fotos und Video, Farben nicht abgestimmt | |
 | Sperrbildschirm | Anrufe: keine Echo-Unterdrückung, keine Lautstärketasten, nicht über Bluetooth, Bildschirm bleibt am Ohr an | |
 | SMS, mobile Daten (LTE), Anrufe | | |
 
 Oberfläche und Sperrbildschirm froren anfangs durch GPU-Hänger ein. `FD_MESA_DEBUG=sysmem` verhindert das.
+Für Videos im Browser reicht das nicht, deshalb läuft Qt WebEngine mit `--disable-gpu`.
 
 > ⚠️ **Für Notrufe nicht auf dieses Telefon verlassen.** Sie sind nicht getestet.
 
