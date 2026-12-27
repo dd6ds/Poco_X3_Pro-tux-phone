@@ -1,5 +1,5 @@
 diff --git a/build.sh b/build.sh
-index a286b62..c1d37de 100755
+index a286b62..b6299b2 100755
 --- a/build.sh
 +++ b/build.sh
 @@ -7,7 +7,7 @@ if [[ -n ${TUXPHONE_RELEASE_KEYS:-} ]]; then
@@ -11,29 +11,15 @@ index a286b62..c1d37de 100755
  test "$(uname -m)" = aarch64
  ./prepare.sh "$soc"
  ./tools/build-update-app.sh
-@@ -62,7 +62,14 @@ raw="Tuxphone_$version.raw"
- # comparing the differently represented whole-disk files.
- python3 ../../../../tools/verify-sparse.py "$raw" verified.raw
- rm verified.raw
--for suffix in img usr.raw usr-verity.raw usr-verity-sig.raw efi; do
-+suffixes=(img usr.raw usr-verity.raw usr-verity-sig.raw efi)
-+if [[ "$soc" = sm8150 ]]; then
-+  # No UEFI: ABL starts kernel and initrd from the Android boot partition.
-+  python3 ../../../../devices/sm8150/make-boot.py --uki "Tuxphone_$version.efi" --raw "$raw" \
-+    --dtb-dir ../../../../devices/sm8150/dtb --out "$out"
-+  suffixes=(img)
-+fi
-+for suffix in "${suffixes[@]}"; do
-   file=Tuxphone_$version.$suffix
-   test -s "$file" || { echo "Missing $file" >&2; ls -lh; exit 1; }
-   # Flash releases are split into parts, so use the faster XZ preset for
-@@ -82,7 +89,8 @@ done
+@@ -82,7 +82,10 @@ done
  cd "$out"
  version_stem=Tuxphone_$version
  time xz -T0 -t ./*.xz
 -sha256sum upstream.txt *.xz >SHA256SUMS
++# U-Boot has to match the device, so publish it with the image.
++if [[ "$soc" = sm8150 ]]; then install -m644 ../../devices/sm8150/u-boot/*.img .; fi
 +shopt -s nullglob
-+sha256sum upstream.txt boot-*.img *.xz >SHA256SUMS
++sha256sum upstream.txt u-boot-*.img *.xz >SHA256SUMS
  if [[ -n ${TUXPHONE_RELEASE_KEYS:-} ]]; then
    # The upload runs outside the root-owned container. Keep the original keyring private.
    install -m 0644 "$TUXPHONE_KEYRING" public.gpg

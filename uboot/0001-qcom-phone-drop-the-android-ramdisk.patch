@@ -1,0 +1,35 @@
+Subject: qcom-phone: do not pass on the ramdisk of the Android boot image
+
+The stock bootloader of vayu always hands over a ramdisk, even the dummy one of
+the U-Boot image. With a device tree from the firmware the kernel then ignores
+the initrd of the unified kernel image and cannot find its root file system.
+
+diff --git a/board/qualcomm/qcom-phone.env b/board/qualcomm/qcom-phone.env
+index 6fe43a343..efc3670dd 100644
+--- a/board/qualcomm/qcom-phone.env
++++ b/board/qualcomm/qcom-phone.env
+@@ -16,10 +16,14 @@ preboot=scsi scan; run setup_rootdev; run setup_blkmap
+ # Shortcut to enable USB serial gadget and disable bootretry
+ serial_gadget=setenv stdin serial,button-kbd,usbacm; setenv stdout serial,vidconsole,usbacm; setenv stderr serial,vidconsole,usbacm; setenv bootretry -1; echo Enabled U-Boot console serial gadget
+ 
++# The previous bootloader describes the ramdisk of our own boot image in
++# /chosen. Linux would prefer it to the initrd of the unified kernel image.
++drop_ramdisk=fdt addr ${fdtcontroladdr}; fdt rm /chosen linux,initrd-start; fdt rm /chosen linux,initrd-end
++
+ # bootretry will run this command over and over, if we fail once
+ # then bail out to the boot menu instead (with a pause to read
+ # the error message)
+-bootcmd=bootefi bootmgr; pause; run menucmd
++bootcmd=run drop_ramdisk; bootefi bootmgr; pause; run menucmd
+ 
+ # When entering the menu (either from button press or failed boot)
+ # remap bootcmd so it will re-open the menu and we won't get stuck
+@@ -27,7 +31,7 @@ bootcmd=bootefi bootmgr; pause; run menucmd
+ menucmd=setenv bootcmd run menucmd; bootmenu -1
+ 
+ # Pause is used so the output can be read on the display
+-bootmenu_0=Boot=bootefi bootmgr; pause
++bootmenu_0=Boot=run drop_ramdisk; bootefi bootmgr; pause
+ bootmenu_1=Enable serial console gadget=run serial_gadget
+ bootmenu_2=Enable USB mass storage=echo "Press any key to exit UMS mode"; ums 0 blkmap 0
+ bootmenu_3=Enable fastboot mode=run fastboot

@@ -1,0 +1,156 @@
+Subject: arm64: dts: vayu: fix UFS, microphones, headphone jack, calls, modem
+
+These fixes used to be applied to the finished device tree by a script. They
+belong to the board, so keep them in the source.
+
+- UFS: interconnect votes and gear rate A, the link has errors under load
+- "reboot bootloader" and "reboot recovery"
+- sound: MCLK for the microphones, links for headphone jack and calls
+- modem data path (IPA 4.1), same setup as sm8150-xiaomi-raphael.dts
+
+Partly based on the findings of noobed-max/vayu-debian-mainline-linux
+(GPL-2.0), docs/hardware-notes.md.
+
+diff -Nru a/arch/arm64/boot/dts/qcom/sm8150-xiaomi-vayu-common.dtsi b/arch/arm64/boot/dts/qcom/sm8150-xiaomi-vayu-common.dtsi
+--- a/arch/arm64/boot/dts/qcom/sm8150-xiaomi-vayu-common.dtsi	2026-12-27 11:07:07.844190525 +0100
++++ b/arch/arm64/boot/dts/qcom/sm8150-xiaomi-vayu-common.dtsi	2026-12-27 11:07:08.870367977 +0100
+@@ -14,6 +14,7 @@
+ #include <dt-bindings/leds/common.h>
+ #include <dt-bindings/pinctrl/qcom,pmic-gpio.h>
+ #include <dt-bindings/regulator/qcom,rpmh-regulator.h>
++#include <dt-bindings/soc/qcom,apr.h>
+ #include <dt-bindings/sound/qcom,q6asm.h>
+ #include <dt-bindings/usb/pd.h>
+ #include "sm8150.dtsi"
+@@ -526,6 +527,13 @@
+ 	};
+ };
+ 
++&ipa {
++	qcom,gsi-loader = "self";
++	memory-region = <&ipa_fw_mem>;
++	firmware-name = "qcom/sm8150/Xiaomi/vayu/ipa_fws.mbn";
++	status = "okay";
++};
++
+ &mdss_dsi0 {
+ 	vdda-supply = <&vdda_mipi_dsi0_1p2>;
+ 	status = "okay";
+@@ -684,6 +692,12 @@
+ 	status = "okay";
+ };
+ 
++/* "reboot bootloader" and "reboot recovery" */
++&pon {
++	mode-bootloader = <0x2>;
++	mode-recovery = <0x1>;
++};
++
+ &pon_pwrkey {
+ 	status = "okay";
+ };
+@@ -709,6 +723,38 @@
+ &remoteproc_adsp {
+ 	status = "okay";
+ 	firmware-name = "qcom/sm8150/Xiaomi/vayu/adsp.mbn";
++
++	glink-edge {
++		apr {
++			/* Voice services of the audio DSP, for calls */
++			apr-service@9 {
++				compatible = "qcom,q6mvm";
++				reg = <APR_SVC_ADSP_MVM>;
++
++				q6voicedai: dais {
++					compatible = "qcom,q6voice-dais";
++					#address-cells = <1>;
++					#size-cells = <0>;
++					#sound-dai-cells = <1>;
++					qcom,cvd-v2.3;
++
++					dai@1 {
++						reg = <1>; /* VoiceMMode1 */
++					};
++				};
++			};
++
++			apr-service@a {
++				compatible = "qcom,q6cvs";
++				reg = <APR_SVC_ADSP_CVS>;
++			};
++
++			apr-service@b {
++				compatible = "qcom,q6cvp";
++				reg = <APR_SVC_ADSP_CVP>;
++			};
++		};
++	};
+ };
+ 
+ &remoteproc_cdsp {
+@@ -744,9 +790,16 @@
+ 	pinctrl-names = "default";
+ 	model = "Xiaomi POCO X3 Pro";
+ 
++	/*
++	 * The codec's MCLK is only switched on where the routing asks for it.
++	 * Without it recordings are digital silence.
++	 */
+ 	audio-routing =	"RX_BIAS", "MCLK",
++		"AMIC1", "MCLK",
+ 		"AMIC1", "MIC BIAS1",
++		"AMIC3", "MCLK",
+ 		"AMIC3", "MIC BIAS3",
++		"AMIC4", "MCLK",
+ 		"AMIC4", "MIC BIAS1";
+ 
+ 	mm1-dai-link {
+@@ -793,6 +846,32 @@
+ 			sound-dai = <&wcd9340 1>; /* AIF1_CAP */
+ 		};
+ 	};
++
++	/* The order of the links sets the PCM numbers, add new ones at the end. */
++
++	/* Headphone jack */
++	slim-dai-link {
++		link-name = "SLIM Playback 1";
++		cpu {
++			sound-dai = <&q6afedai SLIMBUS_0_RX>;
++		};
++
++		platform {
++			sound-dai = <&q6routing>;
++		};
++
++		codec {
++			sound-dai = <&wcd9340 0>; /* AIF1_PB */
++		};
++	};
++
++	/* Calls */
++	voicemmode1-dai-link {
++		link-name = "VoiceMMode1";
++		cpu {
++			sound-dai = <&q6voicedai 1>;
++		};
++	};
+ };
+ 
+ &i2c7 {
+@@ -1067,9 +1146,15 @@
+ 	};
+ };
+ 
++/* Without interconnect votes and with rate B the link fails under load. */
+ &ufs_mem_hc {
+ 	status = "okay";
+ 
++	interconnects = <&aggre1_noc MASTER_UFS_MEM 0 &mc_virt SLAVE_EBI_CH0 0>,
++			<&gem_noc MASTER_AMPSS_M0 0 &config_noc SLAVE_UFS_MEM_CFG 0>;
++	interconnect-names = "ufs-ddr", "cpu-ufs";
++	limit-gear-rate = "rate-a";
++
+ 	reset-gpios = <&tlmm 175 GPIO_ACTIVE_LOW>;
+ 
+ 	vcc-supply = <&vreg_l10a_2p5>;

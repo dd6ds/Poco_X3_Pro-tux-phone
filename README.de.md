@@ -12,15 +12,16 @@ Debian Sid mit KDE Plasma Mobile) auf das **Xiaomi POCO X3 Pro** (`vayu` / `bhim
 
 | | Tuxphone (OnePlus 6, Pixel 3a) | Diese Portierung |
 |---|---|---|
-| Start | U-Boot → systemd-boot → UKI | Original-Bootloader → Android-Boot-Image mit demselben Kernel und initrd |
+| Start | U-Boot → systemd-boot → UKI | genauso, U-Boot für dieses Gerät wird mitgebaut |
 | Kernel | BengalOS-Pakete | `v7.0.0-sm8150` (postmarketOS/Nura) + Patches |
 | Firmware | wird aus den Android-Partitionen geholt | `firmware-xiaomi-vayu`, im Image enthalten |
-| `/usr` | EROFS + dm-verity, Signatur geprüft | EROFS + dm-verity, Root-Hash fest im Boot-Image |
+| `/usr` | EROFS + dm-verity, Signatur geprüft | genauso |
 | Updates | signiertes OTA, A/B, Rollback | **keine**, neuen Build flashen (löscht Daten) |
 
-Das Systemabbild liegt in `userdata`. Im initrd bindet `tuxphone-userdata.service` es als Loop-Gerät ein,
-danach übernimmt normales systemd: verity → `/usr`, `systemd-repart` legt `/` und `/home` an.
-Boot-Image und userdata-Image eines Builds gehören zusammen.
+Der Original-Bootloader startet U-Boot aus der `boot`-Partition. U-Boot findet das Systemabbild in `userdata`
+und startet dort systemd-boot. Der Kernel (UKI) enthält die Device-Trees beider Displays und nimmt den, mit dem
+U-Boot läuft. Deshalb hängt nur das U-Boot-Image vom Panel ab.
+Das Startmenü erscheint für 5 Sekunden. Lautstärke runter beim Start öffnet das Menü von U-Boot.
 
 ## Bauen mit GitHub Actions
 
@@ -34,6 +35,7 @@ Der Kernel wird zwischengespeichert und nur neu gebaut, wenn sich `kernel/`, `sc
 
 ```bash
 ./build.sh kernel    # amd64 oder arm64
+./build.sh uboot     # amd64 oder arm64, nach dem Kernel
 ./build.sh image     # nur arm64 (Tuxphone baut nativ)
 ```
 
@@ -47,7 +49,7 @@ Der Bootloader muss entsperrt sein. Alle Dateien eines Builds in einen Ordner le
 ./flash.sh --detect-panel          # optional, solange Android mit adb läuft
 # Telefon aus, Lautstärke runter + Power halten, USB anschließen
 ./flash.sh --panel tianma --try    # erster Test: boot-Partition bleibt unberührt
-./flash.sh --panel tianma --boot-only   # es läuft: Boot-Image fest schreiben
+./flash.sh --panel tianma --boot-only   # es läuft: U-Boot fest schreiben
 ```
 
 Auch `--try` löscht `dtbo` und `userdata`. Schwarzer Bildschirm: vermutlich das andere Panel,
@@ -55,7 +57,7 @@ Auch `--try` löscht `dtbo` und `userdata`. Schwarzer Bildschirm: vermutlich das
 
 ### Wenn es nicht startet
 
-`./flash.sh --panel <Panel> --boot-only --debug` zeigt alle Startmeldungen auf dem Display.
+Im Startmenü „Verbose Boot“ wählen (Lautstärketasten, Bestätigen mit Power), dann erscheinen alle Startmeldungen.
 Die letzten Zeilen fotografieren oder filmen.
 
 ### Zurück zu Android
@@ -122,8 +124,8 @@ sind 720p.
 ### Gelöste Startprobleme
 
 - „Booting OKAY", danach wieder Fastboot: ABL kann Androids `dtbo` nicht anwenden. `flash.sh` löscht es.
-- Gleiches Symptom: Kernel und initrd passten nicht in die 87 MiB unterhalb des ersten reservierten
-  Speicherbereichs. `shrink_initrd.py` verkleinert das initrd von 70 auf 34 MiB.
+- U-Boot blieb ohne Meldung stehen: Es sucht Spannungsregler nach Namen, beide PMICs hatten ein `ldo1` (Patch 0601).
+- Der Kernel fand sein initrd nicht: ABL meldet die leere Ramdisk des U-Boot-Images weiter (`uboot/`).
 
 ## Aufbau
 
@@ -133,13 +135,15 @@ sind 720p.
 | `kernel/` | Konfiguration, Fragment, Patches |
 | `modemmanager/` | Patch für den SIM-Steckplatz |
 | `plasma-camera/` | Patches für Videoaufnahmen und Autofokus |
+| `uboot/` | Patch für U-Boot, Verpackung als Android-Boot-Image |
 | `tuxphone/0001-add-sm8150-vayu.patch` | Änderungen an Tuxphones Skripten |
-| `tuxphone/devices/sm8150/` | Geräteprofil, initrd-Dienst, Gesprächston, `make-boot.py` |
+| `tuxphone/devices/sm8150/` | Geräteprofil, Gesprächston |
 
 ## Dank
 
 [Tuxphone](https://github.com/LiohMoeller/Tuxphone) (Lioh Möller),
 [BengalOS](https://salsa.debian.org/BengalOS-team/bengalos-recipes),
+postmarketOS „tauchgang“: U-Boot für Qualcomm-Telefone,
 vayu-Portierung von postmarketOS/Nura (Arseniy Velikanov, Ali Nasrullayev): Kernel-Konfiguration, Patches, Firmware, Audioprofil,
 [noobed-max/vayu-debian-mainline-linux](https://github.com/noobed-max/vayu-debian-mainline-linux) (GPL-2.0): Patches 0100, 0202, 0203 und Device-Tree-Korrekturen,
 [Macieqowski/Linux-duo](https://github.com/Macieqowski/Linux-duo) (GPL-2.0): q6voice-Serie für SM8150, auf Basis des

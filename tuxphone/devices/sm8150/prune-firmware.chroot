@@ -1,6 +1,6 @@
 #!/bin/sh
-# initrd: keep only the Adreno 640 firmware. Kernel and initrd have to fit
-# into the 128 MiB boot partition.
+# initrd: keep only the Adreno 640 firmware. Both unified kernel images share
+# the ESP and U-Boot has to load them.
 set -eu
 cd /usr/lib/firmware
 find qcom \( -type f -o -type l \) \

@@ -1,8 +1,8 @@
 #!/bin/bash
 # Called at the end of Tuxphone's prepare.sh: turn the SDM845 policy into one
-# for the POCO X3 Pro (own kernel, own firmware, no UEFI).
+# for the POCO X3 Pro (own kernel, own firmware).
 #   prepare.sh MKOSI_CONF_DIR
-# Expects devices/sm8150/debs/linux-image-*.deb and devices/sm8150/firmware/.
+# Expects devices/sm8150/debs/linux-image-*.deb, firmware/ and u-boot/.
 set -Eeuo pipefail
 trap 'echo "sm8150/prepare.sh: failed at line $LINENO" >&2' ERR
 here="$(cd "$(dirname "$0")" && pwd)"
@@ -40,8 +40,7 @@ install -m644 "$fw"/novatek/j20s_novatek_ts* "$root/lib/firmware/novatek/"
 install -m644 "$fw"/ath10k/WCN3990/hw1.0/{board-2,firmware-5}.bin \
     "$root/lib/firmware/ath10k/WCN3990/hw1.0/"
 install -Dm644 "$here/ucm/HiFi.conf" "$root/share/alsa/ucm2/Xiaomi/vayu/HiFi.conf"
-install -Dm644 "$here/ucm/vayu.conf" "$root/share/alsa/ucm2/conf.d/sm8150/Xiaomi POCO X3 Pro.conf"
-# With UEFI (U-Boot) the kernel names the sound card after the SMBIOS data.
+# With U-Boot the kernel names the sound card after the SMBIOS data.
 install -Dm644 "$here/ucm/vayu.conf" "$root/share/alsa/ucm2/conf.d/sm8150/xiaomi-XiaomiPOCOX3Pro.conf"
 install -Dm644 "$here/60-vayu-audio.conf" "$root/share/wireplumber/wireplumber.conf.d/60-vayu-audio.conf"
 # Cameras: tuning files, camera app with video fixes and 720p as its default
@@ -69,8 +68,6 @@ printf '[Unit]\nConditionFirmware=!device-tree-compatible(qcom,sm8150)\n' \
 
 # --- initrd -----------------------------------------------------------------
 initrd=mkosi.initrd.conf
-cp -a "$here/initrd/." "$initrd/mkosi.extra/"
-chmod 755 "$initrd/mkosi.extra/usr/lib/tuxphone/attach-userdata"
 ifw=$initrd/mkosi.extra/usr/lib/firmware
 install -Dm644 "$src/a640_zap.mbn" "$ifw/qcom/sm8150/Xiaomi/vayu/a640_zap.mbn"
 install -d "$ifw/novatek"
@@ -88,15 +85,9 @@ hook=$tux/mkosi.postinst.d/096-tuxupdate.chroot
 grep -q 'bengalos-kernel-sdm845 2>/dev/null' "$hook"
 sed -i "s/bengalos-kernel-sdm845 2>/$kernel 2>/" "$hook"
 
-# --- device trees for make-boot.py ------------------------------------------
-mkdir -p "$here/dtb"
-tmp=$(mktemp -d)
-dpkg-deb -x "$deb" "$tmp"
+# --- device trees ------------------------------------------------------------
 for panel in huaxing tianma; do
-    found=$(find "$tmp" -name "sm8150-xiaomi-vayu-$panel.dtb")
-    test -f "$found"
-    cp "$found" "$here/dtb/$panel.dtb"
-    "$here/fix-dtb.sh" "$here/dtb/$panel.dtb"
+    dpkg-deb -c "$deb" | grep "/qcom/sm8150-xiaomi-vayu-$panel.dtb$" >/dev/null
+    test -s "$here/u-boot/u-boot-vayu-$panel.img"
 done
-rm -r "${tmp:?}"
 echo "sm8150: $kernel, firmware and initrd prepared"

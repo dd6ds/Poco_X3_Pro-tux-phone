@@ -5,18 +5,16 @@
 #
 #   --panel huaxing|tianma   display panel (default: detect via adb, else ask)
 #   --detect-panel           only show the panel (Android/recovery with adb) and exit
-#   --try                    start the boot image once from RAM, do not write boot
-#   --boot-only              do not touch userdata (switch panel or debug image)
-#   --debug                  use the boot image with verbose boot messages
+#   --try                    start U-Boot once from RAM, do not write boot
+#   --boot-only              write only U-Boot, keep the data (switch panel)
 #   -y, --yes                no confirmation
 #
 # DIR contains the files of ONE build (default: directory of this script).
-# Boot image and userdata image of different builds do not work together.
 #
 # WARNING: erases ALL data on the phone, Android will not boot any more.
 set -euo pipefail
 
-PANEL=""; TRY=0; BOOT_ONLY=0; DEBUG=""; YES=0; DETECT=0
+PANEL=""; TRY=0; BOOT_ONLY=0; YES=0; DETECT=0
 DIR="$(cd "$(dirname "$0")" && pwd)"
 log()  { printf '\033[1;32m==>\033[0m %s\n' "$*"; }
 die()  { printf '\033[1;31mERROR:\033[0m %s\n' "$*" >&2; exit 1; }
@@ -27,9 +25,8 @@ while [ $# -gt 0 ]; do
         --detect-panel) DETECT=1 ;;
         --try) TRY=1 ;;
         --boot-only) BOOT_ONLY=1 ;;
-        --debug) DEBUG="-debug" ;;
         -y|--yes) YES=1 ;;
-        -h|--help) sed -n '2,17p' "$0"; exit 0 ;;
+        -h|--help) sed -n '2,15p' "$0"; exit 0 ;;
         -*) die "Unknown option $1" ;;
         *) DIR="$(cd "$1" && pwd)" ;;
     esac
@@ -63,7 +60,7 @@ if [ -z "$PANEL" ]; then
 fi
 case "$PANEL" in huaxing|tianma) ;; *) die "--panel must be huaxing or tianma" ;; esac
 
-BOOT="$DIR/boot-vayu-$PANEL$DEBUG.img"
+BOOT="$DIR/u-boot-vayu-$PANEL.img"
 [ -f "$BOOT" ] || die "$BOOT not found. Build or download the images first (see README) and give their folder as argument."
 [ -f "$DIR/SHA256SUMS" ] || die "$DIR/SHA256SUMS not found"
 log "Checking checksums"

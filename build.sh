@@ -2,8 +2,9 @@
 # Build Tuxphone for the Xiaomi POCO X3 Pro (vayu).
 #
 #   ./build.sh kernel   kernel package             -> out/kernel/   (amd64 or arm64)
-#   ./build.sh image    boot + userdata images     -> out/images/   (arm64 only)
-#   ./build.sh          both
+#   ./build.sh uboot    U-Boot, needs the kernel   -> out/uboot/    (amd64 or arm64)
+#   ./build.sh image    U-Boot + userdata image    -> out/images/   (arm64 only)
+#   ./build.sh          everything
 #
 # Needs Docker, git, curl and about 40 GB of free disk space. mkosi runs in a
 # privileged container, exactly like Tuxphone's own CI.
@@ -12,17 +13,22 @@ cd "$(dirname "$0")"
 . scripts/common.sh
 
 step=${1:-all}
-case "$step" in all|kernel|image) ;; *) sed -n '2,10p' "$0"; exit 2 ;; esac
+case "$step" in all|kernel|uboot|image) ;; *) sed -n '2,11p' "$0"; exit 2 ;; esac
 command -v docker >/dev/null || die "docker is required"
 
-if [ "$step" != kernel ] && [ "$(uname -m)" != aarch64 ]; then
-    die "The image can only be built on arm64 (GitHub Actions does that, see README). Here you can run: ./build.sh kernel"
+if { [ "$step" = all ] || [ "$step" = image ]; } && [ "$(uname -m)" != aarch64 ]; then
+    die "The image can only be built on arm64 (GitHub Actions does that, see README). Here you can run: ./build.sh kernel, ./build.sh uboot"
 fi
 
 build_kernel() {
     log "Kernel"
     docker run --rm -v "$TOP:/src" -w /src -e BUILD_NUMBER="${BUILD_NUMBER:-1}" \
         debian:trixie bash scripts/build-kernel.sh
+}
+
+build_uboot() {
+    log "U-Boot"
+    docker run --rm -v "$TOP:/src" -w /src debian:trixie bash scripts/build-uboot.sh
 }
 
 build_image() {
@@ -37,8 +43,10 @@ build_image() {
     mkdir -p "$tux/devices"
     cp -a "$TOP/tuxphone/devices/sm8150" "$tux/devices/"
     dev="$tux/devices/sm8150"
-    mkdir -p "$dev/debs" "$dev/firmware"
+    mkdir -p "$dev/debs" "$dev/firmware" "$dev/u-boot"
     cp "$DEBS"/linux-image-*.deb "$dev/debs/"
+    build_uboot
+    cp "$TOP"/out/uboot/u-boot-vayu-*.img "$dev/u-boot/"
 
     fw="$DL/firmware-xiaomi-vayu.tar.gz"
     fetch "$FIRMWARE_URL" "$fw" "$FIRMWARE_SHA512"
@@ -71,12 +79,14 @@ build_image() {
             chmod -R a+rX out'
     )
     mkdir -p "$TOP/out/images"
-    cp "$tux"/out/sm8150/* "$TOP/out/images/"
+    # The split /usr images are only useful for updates, there is no feed yet.
+    cp "$tux"/out/sm8150/{upstream.txt,u-boot-vayu-*.img,Tuxphone_*.img.xz,Tuxphone_*.efi.xz} "$TOP/out/images/"
     cp "$TOP/flash.sh" "$TOP/out/images/"
-    (cd "$TOP/out/images" && sha256sum -c SHA256SUMS)
+    (cd "$TOP/out/images" && grep -v '\.usr' "$tux/out/sm8150/SHA256SUMS" > SHA256SUMS && sha256sum -c SHA256SUMS)
     ls -lh "$TOP/out/images"
 }
 
-[ "$step" = image ] || build_kernel
-[ "$step" = kernel ] || build_image
+case "$step" in all|kernel) build_kernel ;; esac
+case "$step" in uboot) build_uboot ;; esac
+case "$step" in all|image) build_image ;; esac
 log "Done"
